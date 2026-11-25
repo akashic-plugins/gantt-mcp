@@ -1,0 +1,161 @@
+/* gantt-mcp 侧栏甘特图：只用主题 token，亮暗主题自动跟随。 */
+
+.gantt-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 4px;
+  color: var(--ak-ink-primary);
+  font-family: var(--ak-type-reading);
+  min-width: 0;
+}
+
+.gantt-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gantt-btn {
+  border: 1px solid var(--ak-rule-default);
+  background: var(--ak-paper-raised);
+  color: var(--ak-ink-primary);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.gantt-btn:hover { border-color: var(--ak-rule-focus); }
+.gantt-count { margin-left: auto; color: var(--ak-ink-muted); font-size: 0.8em; }
+
+.gantt-legend {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.gantt-chip {
+  border: 1px solid var(--ak-rule-subtle);
+  background: var(--ak-paper-sheet);
+  color: var(--ak-ink-secondary);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font: inherit;
+  font-size: 0.72em;
+  cursor: pointer;
+}
+.gantt-chip.is-off { opacity: 0.35; text-decoration: line-through; }
+
+.gantt-head, .gantt-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.gantt-head-label, .gantt-row-label {
+  flex: 0 0 84px;
+  width: 84px;
+  padding: 2px 6px 2px 0;
+  font-size: 0.72em;
+  color: var(--ak-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-right: 1px solid var(--ak-rule-subtle);
+}
+
+.gantt-scale, .gantt-lane { position: relative; flex: 0 0 auto; }
+
+.gantt-scale {
+  display: flex;
+  height: 18px;
+  border-bottom: 1px solid var(--ak-rule-default);
+}
+.gantt-tick {
+  flex: 0 0 auto;
+  font-size: 0.62em;
+  color: var(--ak-ink-muted);
+  border-left: 1px solid var(--ak-rule-subtle);
+  padding-left: 2px;
+  overflow: hidden;
+}
+
+.gantt-body {
+  max-height: 340px;
+  overflow: auto;
+}
+.gantt-head { overflow: hidden; }
+.gantt-head + .gantt-body { scrollbar-width: thin; }
+
+.gantt-row {
+  min-height: 26px;
+  border-bottom: 1px solid var(--ak-rule-subtle);
+}
+.gantt-lane { min-height: 26px; }
+
+.gantt-bar {
+  position: absolute;
+  top: 5px;
+  height: 16px;
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 0.68em;
+  line-height: 16px;
+  color: var(--ak-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.gantt-bar:hover { border-color: var(--ak-rule-focus); z-index: 2; }
+.gantt-bar.is-allday { border-style: dashed; }
+
+.gantt-today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--ak-rule-focus);
+  opacity: 0.7;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.gantt-empty {
+  padding: 16px 8px;
+  text-align: center;
+  color: var(--ak-ink-muted);
+  font-size: 0.85em;
+}
+
+.gantt-popover {
+  position: sticky;
+  bottom: 0;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ak-rule-default);
+  border-radius: 8px;
+  background: var(--ak-paper-sheet);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8em;
+}
+.gantt-pop-close { align-self: flex-end; border: none; background: none; color: var(--ak-ink-muted); cursor: pointer; font-size: 1em; }
+.gantt-pop-title { font-weight: 600; }
+.gantt-pop-meta { color: var(--ak-ink-secondary); font-size: 0.92em; }
+.gantt-pop-desc { margin: 2px 0; color: var(--ak-ink-secondary); white-space: pre-wrap; word-break: break-word; }
+.gantt-pop-link { color: var(--ak-rule-focus); text-decoration: underline; }
+
+/* 透亮色板：半透明底色 + 主题文字，亮暗主题都清晰 */
+.cal-c-sky      { background: color-mix(in srgb, #38bdf8 24%, transparent); }
+.cal-c-sage     { background: color-mix(in srgb, #34d399 24%, transparent); }
+.cal-c-lavender { background: color-mix(in srgb, #a78bfa 24%, transparent); }
+.cal-c-sand     { background: color-mix(in srgb, #fbbf24 26%, transparent); }
+.cal-c-rose     { background: color-mix(in srgb, #fb7185 24%, transparent); }
+.cal-c-slate    { background: color-mix(in srgb, #94a3b8 26%, transparent); }
+.cal-c-teal     { background: color-mix(in srgb, #2dd4bf 24%, transparent); }
+.cal-c-orange   { background: color-mix(in srgb, #fb923c 26%, transparent); }
