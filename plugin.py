@@ -212,7 +212,7 @@ class GanttSource:
         token = _access_token(ctx)
         headers = {"Authorization": f"Bearer {token}"}
 
-        cal_payload = _http_json(f"{CALENDAR_API}/calendarList", headers=headers)
+        cal_payload = _http_json(f"{CALENDAR_API}/users/me/calendarList", headers=headers)
         calendars: list[dict[str, object]] = []
         for idx, item in enumerate(cal_payload.get("items") or []):
             if not isinstance(item, Mapping) or item.get("deleted") or item.get("hidden"):
