@@ -268,15 +268,15 @@ _source = GanttSource()
 
 
 async def apply(ctx: Context) -> None:
-    def query(method: str, payload: dict[str, object], *, session_id, turn_id):
+    async def query(method: str, payload: dict[str, object], *, session_id, turn_id):
         if method in ("snapshot", "range"):
-            return _source.snapshot(ctx)
+            return await _source.snapshot(ctx)
         if method == "refresh":
             _source._cache = None
-            return _source.snapshot(ctx)
+            return await _source.snapshot(ctx)
         if method == "summary":
             try:
-                data = _source.snapshot(ctx)
+                data = await _source.snapshot(ctx)
                 return {"ready": True, "badge": {"text": str(len(data["events"])), "alert": False}}
             except Exception:
                 return {"ready": False}
