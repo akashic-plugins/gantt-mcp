@@ -213,6 +213,19 @@
 .gantt-pop-meta { color: var(--ak-ink-secondary); font-size: 0.92em; }
 .gantt-pop-desc { margin: 2px 0; color: var(--ak-ink-secondary); white-space: pre-wrap; word-break: break-word; }
 .gantt-pop-link { color: var(--ak-rule-focus); text-decoration: underline; }
+.gantt-pop-del {
+  align-self: flex-start;
+  border: 1px solid var(--ak-rule-default);
+  background: var(--ak-paper-raised);
+  color: var(--ak-ink-secondary);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 0.78em;
+  cursor: pointer;
+}
+.gantt-pop-del:hover { border-color: var(--ak-rule-focus); }
+.gantt-pop-del:disabled { opacity: 0.5; cursor: default; }
 
 /* 透亮色板：半透明底色 + 主题文字，亮暗主题都清晰 */
 .cal-c-sky      { background: color-mix(in srgb, #38bdf8 24%, transparent); }

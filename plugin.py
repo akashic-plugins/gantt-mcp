@@ -327,6 +327,29 @@ def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, obje
     return {"ok": True, "id": str(created.get("id") or ""), "summary": summary}
 
 
+def _delete_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
+    """删除一条日程。DELETE 成功返回空 body，不能用 _http_json 解析。"""
+    cal_id = str(payload.get("calendar_id") or "").strip()
+    event_id = str(payload.get("event_id") or "").strip()
+    if not cal_id or not event_id:
+        raise PluginUiRpcInvalidRequest("删除日程缺少日历或事件 ID")
+    token = _access_token(ctx)
+    url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events/{quote(event_id, safe='')}"
+    req = Request(url, method="DELETE", headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urlopen(req, timeout=20) as response:
+            response.read()  # 成功是 204/空 body，读完即确认
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:300]
+        if error.code == 404:
+            raise RuntimeError("日程已不存在（可能已在别处删除）") from error
+        raise RuntimeError(f"删除日程失败：Google 日历 API {error.code}: {detail}") from error
+    except (URLError, TimeoutError) as error:
+        raise RuntimeError(f"删除日程失败：{error}") from error
+    _source._cache = None
+    return {"ok": True, "id": event_id}
+
+
 _source = GanttSource()
 
 
@@ -339,6 +362,8 @@ async def apply(ctx: Context) -> None:
             return await _source.snapshot(ctx)
         if method == "create":
             return await asyncio.to_thread(_create_event, ctx, payload)
+        if method == "delete":
+            return await asyncio.to_thread(_delete_event, ctx, payload)
         if method == "summary":
             try:
                 data = await _source.snapshot(ctx)

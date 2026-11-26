@@ -332,8 +332,9 @@ function renderForm(state) {
   return form;
 }
 
-function renderPopover(ev, close) {
+function renderPopover(ev, state, close) {
   const box = h("div", "gantt-popover");
+  const confirm = { on: false, timer: null };
   box.append(btn("gantt-pop-close", "×", close));
   box.append(h("strong", "gantt-pop-title", ev.summary));
   box.append(h("div", "gantt-pop-meta", `${ev.start}${ev.all_day ? "" : " → " + ev.end}`));
@@ -344,6 +345,30 @@ function renderPopover(ev, close) {
     a.href = ev.html_link; a.target = "_blank"; a.rel = "noopener";
     box.append(a);
   }
+  const delBtn = btn("gantt-pop-del", "删除日程", async () => {
+    if (!confirm.on) {
+      confirm.on = true;
+      delBtn.textContent = "再点一次确认删除";
+      confirm.timer = setTimeout(() => {
+        confirm.on = false;
+        delBtn.textContent = "删除日程";
+      }, 4000);
+      return;
+    }
+    clearTimeout(confirm.timer);
+    delBtn.disabled = true;
+    delBtn.textContent = "删除中…";
+    try {
+      await state.actions.delete({ calendar_id: ev.calendar_id, event_id: ev.id });
+      state.selected = null;
+      state.notice = { text: `已删除「${ev.summary}」`, bad: false };
+      state.actions.refresh();
+    } catch (err) {
+      state.notice = { text: `删除失败：${String(err?.message || err)}`, bad: true };
+      state.draw();
+    }
+  });
+  box.append(delBtn);
   return box;
 }
 
@@ -363,6 +388,7 @@ function mount(host, context) {
       refresh: () => load(true),
       select: (ev) => { state.selected = ev; state.draw(); },
       create: (payload) => context.query("create", payload, { cache: "none" }),
+      delete: (payload) => context.query("delete", payload, { cache: "none" }),
     },
   };
 
@@ -393,7 +419,7 @@ function mount(host, context) {
       return;
     }
     root.append(renderGantt(state, !compact));
-    if (state.selected) root.append(renderPopover(state.selected, () => { state.selected = null; state.draw(); }));
+    if (state.selected) root.append(renderPopover(state.selected, state, () => { state.selected = null; state.draw(); }));
     host.replaceChildren(root);
   }
   state.draw = draw;
