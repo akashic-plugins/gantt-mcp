@@ -218,10 +218,14 @@ function renderGantt(state, expanded) {
       const offset = diffDays(range.start, dateOf(ev.start));
       const days = Math.max(1, diffDays(dateOf(ev.start), dateOf(ev.end)));
       const cat = categoryOf(ev);
-      const barEl = h("div", `gantt-bar cal-c-${cat.color}${ev.all_day ? " is-allday" : ""}`, ev.summary);
+      const barW = Math.max(days * range.pxPerDay - 2, 18);
+      const barEl = h("div", `gantt-bar cal-c-${cat.color}${ev.all_day ? " is-allday" : ""}`);
       barEl.style.left = `${offset * range.pxPerDay}px`;
-      barEl.style.width = `${Math.max(days * range.pxPerDay - 2, 20)}px`;
+      barEl.style.width = `${barW}px`;
       barEl.title = `${ev.summary}\n${ev.start}${ev.all_day ? "" : " → " + ev.end}${ev.location ? "\n" + ev.location : ""}`;
+      // 宽条文字放条内；窄条（多数 1 天日程）把标题放到条外侧，不再截成 "Ve…"。
+      if (barW >= 96) barEl.textContent = ev.summary;
+      else { barEl.classList.add("has-cap"); barEl.append(h("span", "gantt-bar-cap", ev.summary)); }
       barEl.addEventListener("click", () => state.actions.select(ev));
       lane.append(barEl);
     }

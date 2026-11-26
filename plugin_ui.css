@@ -137,13 +137,24 @@
   line-height: 16px;
   color: var(--ak-ink-primary);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
   border: 1px solid transparent;
 }
+/* 宽条：条内文字仍截断。窄条：文字在条外单独一行完整显示。 */
+.gantt-bar:not(.has-cap) { overflow: hidden; text-overflow: ellipsis; }
 .gantt-bar:hover { border-color: var(--ak-rule-focus); z-index: 2; }
 .gantt-bar.is-allday { border-style: dashed; }
+.gantt-bar-cap {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ak-ink-secondary);
+  line-height: 16px;
+  pointer-events: none;
+}
 
 .gantt-today {
   position: absolute;
