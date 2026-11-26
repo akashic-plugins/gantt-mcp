@@ -6,6 +6,8 @@ const PALETTE = ["sky", "sage", "lavender", "sand", "rose", "slate", "teal", "or
 const HIDDEN_KEY = "akashic.gantt.hidden-cats.v1";
 const VIEW_KEY = "akashic.gantt.view.v1";
 const SCALE_KEY = "akashic.gantt.scale.v1";
+const SORT_KEY = "akashic.gantt.sort-mode.v1";
+const ORDER_KEY = "akashic.gantt.order.v1";
 
 // 每天基础像素：日视图精细、周视图按周聚合、月视图按月聚合。
 const VIEW_PX = { day: 36, week: 13, month: 4.6 };
@@ -85,6 +87,14 @@ function readView() { try { const v = localStorage.getItem(VIEW_KEY); return VIE
 function writeView(v) { try { localStorage.setItem(VIEW_KEY, v); } catch {} }
 function readScale() { try { const n = Number(localStorage.getItem(SCALE_KEY)); return Number.isFinite(n) && n > 0 ? Math.min(2.4, Math.max(0.6, n)) : 1; } catch { return 1; } }
 function writeScale(v) { try { localStorage.setItem(SCALE_KEY, String(v)); } catch {} }
+function readSort() { try { return localStorage.getItem(SORT_KEY) === "manual" ? "manual" : "time"; } catch { return "time"; } }
+function writeSort(v) { try { localStorage.setItem(SORT_KEY, v); } catch {} }
+function readOrder() {
+  try { const v = JSON.parse(localStorage.getItem(ORDER_KEY) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; }
+  catch { return []; }
+}
+function writeOrder(v) { try { localStorage.setItem(ORDER_KEY, JSON.stringify(v)); } catch {} }
+function evKey(ev) { return `${ev.calendar_id}\u0000${ev.id}`; }  // 日历 id + 事件 id，避免跨日历撞 id
 
 // 分类推断：优先显式标记，再按日历名/标题关键词，与 calendar 的 categories 风格一致。
 const CAT_RULES = [
@@ -138,10 +148,18 @@ function spanOf(state) {
 
 // 一个事件一行：标题放左侧固定列，横条只表示时间跨度，标题不会互相重叠。
 function rowsOf(state) {
-  return (state.data?.events ?? [])
-    .filter((ev) => !state.hidden.has(categoryOf(ev).id))
-    .slice()
-    .sort((a, b) => Number(a.start_ts) - Number(b.start_ts) || String(a.summary).localeCompare(String(b.summary)));
+  const evs = (state.data?.events ?? []).filter((ev) => !state.hidden.has(categoryOf(ev).id));
+  if (state.sortMode === "manual") {
+    const rank = new Map(state.order.map((key, i) => [key, i]));
+    return evs.slice().sort((a, b) => {
+      const ra = rank.get(evKey(a)), rb = rank.get(evKey(b));
+      if (ra != null && rb != null) return ra - rb;
+      if (ra != null) return -1;   // 已排序的在前
+      if (rb != null) return 1;
+      return Number(a.start_ts) - Number(b.start_ts);  // 新事件按时间追加在后面
+    });
+  }
+  return evs.slice().sort((a, b) => Number(a.start_ts) - Number(b.start_ts) || String(a.summary).localeCompare(String(b.summary)));
 }
 
 // lazyFetching：事件贴到窗口边缘说明可能还有更多，按需向外扩窗口。
@@ -222,6 +240,16 @@ function renderGantt(state, expanded) {
     btn("gantt-btn", "−", () => { state.scale = Math.max(0.6, state.scale - 0.2); writeScale(state.scale); state.draw(); }, { "data-tip": "缩小" }),
     btn("gantt-btn", "+", () => { state.scale = Math.min(2.4, state.scale + 0.2); writeScale(state.scale); state.draw(); }, { "data-tip": "放大" }),
     btn("gantt-btn gantt-new", "＋ 新建日程", () => { state.showForm = !state.showForm; state.draw(); }),
+    btn("gantt-btn gantt-sort", state.sortMode === "manual" ? "排序·手动" : "排序·时间", () => {
+      state.sortMode = state.sortMode === "manual" ? "time" : "manual";
+      writeSort(state.sortMode);
+      if (state.sortMode === "manual" && !state.order.length) {
+        // 首次切到手动：用当前时间顺序作为初始顺序，避免一上来就乱跳。
+        state.order = (state.data?.events ?? []).map(evKey);
+        writeOrder(state.order);
+      }
+      state.draw();
+    }, { "data-tip": "切换时间/手动排序；手动时拖动左侧标题调整顺序" }),
     btn("gantt-btn", "刷新", () => state.actions.refresh()),
     h("span", "gantt-count", `${state.data?.events?.length ?? 0} 项`),
   );
@@ -271,6 +299,33 @@ function renderGantt(state, expanded) {
     label.style.width = `${labelW}px`;
     label.append(h("span", `gantt-dot cal-c-${cat.color}`), h("span", "gantt-row-name", ev.summary));
     label.title = `${ev.summary}\n${ev.calendar_name}`;
+    if (state.sortMode === "manual") {
+      label.classList.add("is-draggable");
+      label.draggable = true;
+      label.addEventListener("dragstart", (e) => {
+        state.dragKey = evKey(ev);
+        label.classList.add("is-dragging");
+        if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", evKey(ev)); }
+      });
+      label.addEventListener("dragend", () => {
+        label.classList.remove("is-dragging");
+        state.dragKey = null;
+      });
+      label.addEventListener("dragover", (e) => {
+        if (!state.dragKey || state.dragKey === evKey(ev)) return;
+        e.preventDefault();
+        label.classList.add("is-drop-target");
+      });
+      label.addEventListener("dragleave", () => label.classList.remove("is-drop-target"));
+      label.addEventListener("drop", (e) => {
+        e.preventDefault();
+        label.classList.remove("is-drop-target");
+        const from = state.dragKey || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
+        const to = evKey(ev);
+        if (from && from !== to) state.actions.move(from, to);
+        state.dragKey = null;
+      });
+    }
     line.append(label);
     const lane = h("div", "gantt-lane");
     lane.style.width = `${trackW}px`;
@@ -447,6 +502,9 @@ function mount(host, context) {
     hidden: readHidden(),
     view: readView(),
     scale: readScale(),
+    sortMode: readSort(),
+    order: readOrder(),
+    dragKey: null,
     showForm: false,
     notice: null,
     selected: null,
@@ -454,6 +512,17 @@ function mount(host, context) {
     draw: () => {},
     actions: {
       refresh: (need) => { state.seenWindows.clear(); load(true, need); },
+      move: (from, to) => {
+        // 把 from 插到 to 前面；order 里缺的事件按当前可见顺序补齐，保证拖拽稳定。
+        const visible = rowsOf(state).map(evKey);
+        for (const key of visible) if (!state.order.includes(key)) state.order.push(key);
+        const without = state.order.filter((k) => k !== from);
+        const at = without.indexOf(to);
+        without.splice(at < 0 ? without.length : at, 0, from);
+        state.order = without;
+        writeOrder(state.order);
+        state.draw();
+      },
       select: (ev) => { state.selected = ev; state.draw(); },
       create: (payload) => context.query("create", payload, { cache: "none" }),
       delete: (payload) => context.query("delete", payload, { cache: "none" }),
