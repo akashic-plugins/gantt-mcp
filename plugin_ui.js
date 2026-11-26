@@ -34,6 +34,22 @@ function dayNum(d) { return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d
 function addDays(d, n) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; }
 function isoDay(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
 function diffDays(a, b) { return dayNum(b) - dayNum(a); }
+function padClock(d) { return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+function humanDate(d) { return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 周${DOW[d.getDay()]}`; }
+// 给人看的时间：全天读日期（end 是 exclusive，减一天），定时用 epoch 换本地时区。
+function humanTime(ev) {
+  if (ev.all_day) {
+    const s = dateOf(ev.start);
+    const last = addDays(dateOf(ev.end), -1);
+    return isoDay(s) === isoDay(last) ? `${humanDate(s)} 全天` : `${humanDate(s)} 至 ${humanDate(last)} 全天`;
+  }
+  const s = new Date(Number(ev.start_ts) * 1000);
+  const e = new Date(Number(ev.end_ts) * 1000);
+  if (!Number.isFinite(s.getTime()) || !Number.isFinite(e.getTime())) return `${ev.start} → ${ev.end}`;
+  return isoDay(s) === isoDay(e)
+    ? `${humanDate(s)} ${padClock(s)} – ${padClock(e)}`
+    : `${humanDate(s)} ${padClock(s)} 至 ${humanDate(e)} ${padClock(e)}`;
+}
 function mondayOf(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const w = (x.getDay() + 6) % 7; x.setDate(x.getDate() - w); return x; }
 function firstOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
 function addMonths(d, n) { return new Date(d.getFullYear(), d.getMonth() + n, 1); }
@@ -220,7 +236,7 @@ function renderGantt(state, expanded) {
     const barEl = h("div", `gantt-bar cal-c-${cat.color}${ev.all_day ? " is-allday" : ""}`);
     barEl.style.left = `${offset * range.pxPerDay}px`;
     barEl.style.width = `${barW}px`;
-    barEl.title = `${ev.summary}\n${ev.start}${ev.all_day ? "" : " → " + ev.end}${ev.location ? "\n" + ev.location : ""}`;
+    barEl.title = `${ev.summary}\n${humanTime(ev)}${ev.location ? "\n" + ev.location : ""}`;
     barEl.addEventListener("click", () => state.actions.select(ev));
     lane.append(barEl);
     if (todayX >= 0 && todayX <= trackW) {
@@ -337,7 +353,9 @@ function renderPopover(ev, state, close) {
   const confirm = { on: false, timer: null };
   box.append(btn("gantt-pop-close", "×", close));
   box.append(h("strong", "gantt-pop-title", ev.summary));
-  box.append(h("div", "gantt-pop-meta", `${ev.start}${ev.all_day ? "" : " → " + ev.end}`));
+  const meta = h("div", "gantt-pop-meta", humanTime(ev));
+  meta.title = `${ev.start}${ev.all_day ? "" : " → " + ev.end}`;  // 鼠标悬停仍可看原始 ISO
+  box.append(meta);
   if (ev.location) box.append(h("div", "gantt-pop-meta", ev.location));
   if (ev.description) box.append(h("p", "gantt-pop-desc", ev.description));
   if (ev.html_link) {
