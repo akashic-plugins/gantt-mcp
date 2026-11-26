@@ -230,9 +230,10 @@ class GanttSource:
         if not refresh and covers and now - self._cached_at < SNAPSHOT_TTL:
             return cached
         # 多个并发请求合并到同一个在途拉取，不重复打 Google。
+        # _fetch 是同步阻塞调用，必须 to_thread 包成 coroutine 才能 create_task。
         if self._inflight is not None and not self._inflight.done() and not refresh:
             return await self._inflight
-        task = asyncio.create_task(self._fetch(ctx, need_start, need_end))
+        task = asyncio.create_task(asyncio.to_thread(self._fetch, ctx, need_start, need_end))
         self._inflight = task
         try:
             result = await task
