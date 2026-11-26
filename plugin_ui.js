@@ -279,9 +279,13 @@ function renderForm(state) {
   const startRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始日"), startDate]);
   const timeRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始"), timeStart, h("label", "gantt-fl", "结束"), timeEnd]);
   const endRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "结束日"), endDate]);
+  // 结束日两种模式都显示：全天用日期，定时用 结束日+结束时间，支持跨天。
+  // 改开始日时，结束日若早于它则跟着走，避免出现 end < start。
+  startDate.addEventListener("change", () => {
+    if (!endDate.value || endDate.value < startDate.value) endDate.value = startDate.value;
+  });
   function syncAllDay() {
     timeRow.style.display = allDay.checked ? "none" : "flex";
-    endRow.style.display = allDay.checked ? "flex" : "none";
   }
   allDay.addEventListener("change", syncAllDay);
   syncAllDay();
@@ -309,7 +313,7 @@ function renderForm(state) {
       all_day: allDay.checked,
       category: catSel.value,
       start: allDay.checked ? startDate.value : `${startDate.value}T${timeStart.value}`,
-      end: allDay.checked ? (endDate.value || startDate.value) : `${startDate.value}T${timeEnd.value}`,
+      end: (endDate.value || startDate.value) + (allDay.checked ? "" : `T${timeEnd.value}`),
     };
     const submitBtn = form.querySelector(".gantt-submit");
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "添加中…"; }
