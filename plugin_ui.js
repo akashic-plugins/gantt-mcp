@@ -297,20 +297,27 @@ function renderGantt(state, expanded) {
     const label = h("div", "gantt-row-label");
     label.style.flexBasis = `${labelW}px`;
     label.style.width = `${labelW}px`;
-    label.append(h("span", `gantt-dot cal-c-${cat.color}`), h("span", "gantt-row-name", ev.summary));
+    const dot = h("span", `gantt-dot cal-c-${cat.color}`);
+    const name = h("span", "gantt-row-name", ev.summary);
+    label.append(dot, name);
     label.title = `${ev.summary}\n${ev.calendar_name}`;
+    // 点文字在下方展示详情（和时间条点击一致）
+    name.classList.add("is-clickable");
+    name.addEventListener("click", () => state.actions.select(ev));
     if (state.sortMode === "manual") {
-      label.classList.add("is-draggable");
-      label.draggable = true;
-      label.addEventListener("dragstart", (e) => {
+      // 只有圆点是拖拽手柄，点文字不会触发拖拽。
+      dot.classList.add("is-handle");
+      dot.draggable = true;
+      dot.addEventListener("dragstart", (e) => {
         state.dragKey = evKey(ev);
-        label.classList.add("is-dragging");
+        dot.classList.add("is-dragging");
         if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", evKey(ev)); }
       });
-      label.addEventListener("dragend", () => {
-        label.classList.remove("is-dragging");
+      dot.addEventListener("dragend", () => {
+        dot.classList.remove("is-dragging");
         state.dragKey = null;
       });
+      // 整行作为放置目标，拖到哪行就插到哪行前面。
       label.addEventListener("dragover", (e) => {
         if (!state.dragKey || state.dragKey === evKey(ev)) return;
         e.preventDefault();
