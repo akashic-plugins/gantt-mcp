@@ -78,10 +78,12 @@
 /* 单一横向滚动容器：刻度与所有行同步滚动，左侧日历名 sticky 固定。 */
 .gantt-scroll {
   max-height: 360px;
-  overflow: auto;
+  /* scroll 强制横向轨道常驻；auto 在 macOS 是 overlay，停滚就藏 */
+  overflow-x: scroll;
+  overflow-y: auto;
   border: 1px solid var(--ak-rule-subtle);
   border-radius: 6px;
-  /* 只留 ::-webkit-scrollbar：它把滚动条从 overlay 切成经典常驻款。
+  /* 自定义 ::-webkit-scrollbar 把它切成经典常驻款。
      不要加 scrollbar-color，标准属性会让 Chrome 无视 ::-webkit-scrollbar 规则。 */
 }
 .gantt-scroll::-webkit-scrollbar { width: 11px; height: 11px; }
