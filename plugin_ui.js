@@ -158,11 +158,11 @@ function needMore(data) {
     if (!max || e > max) max = e;
   }
   let start = null, end = null;
-  if (min && min <= isoDay(addDays(parseDay(ws), EDGE_DAYS))) {
-    start = isoDay(addDays(parseDay(min), -EXPAND_PAD));
+  if (min && min <= isoDay(addDays(dateOf(ws), EDGE_DAYS))) {
+    start = isoDay(addDays(dateOf(min), -EXPAND_PAD));
   }
-  if (max && max >= isoDay(addDays(parseDay(we), -EDGE_DAYS))) {
-    end = isoDay(addDays(parseDay(max), EXPAND_PAD));
+  if (max && max >= isoDay(addDays(dateOf(we), -EDGE_DAYS))) {
+    end = isoDay(addDays(dateOf(max), EXPAND_PAD));
   }
   return (start || end) ? { start, end } : null;
 }
