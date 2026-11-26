@@ -28,6 +28,7 @@ inject = (UI_SLOTS,)
 CALENDAR_API = "https://www.googleapis.com/calendar/v3"
 TOKEN_REL = Path("plugin-data") / "calendar-github" / ".gcp-saved-tokens.json"
 PALETTE = ("sky", "sage", "lavender", "sand", "rose", "slate", "teal", "orange")
+BEIJING = timezone(timedelta(hours=8))  # 全插件统一用北京时间：派生字段、排序、创建都按 UTC+8
 
 
 # ---- token 与 Google API -------------------------------------------------
@@ -158,7 +159,7 @@ def _normalize(raw: Mapping[str, object], *, cal_id: str, cal_name: str,
         e_inst = _parse_iso(e_dt, tz) if isinstance(e_dt, str) else s_inst + timedelta(minutes=30)
         if e_inst <= s_inst:
             e_inst = s_inst + timedelta(minutes=15)
-        s_str, e_str = s_inst.isoformat(), e_inst.isoformat()
+        s_str, e_str = s_inst.astimezone(tz).isoformat(), e_inst.astimezone(tz).isoformat()
     else:
         return None
 
@@ -208,7 +209,7 @@ class GanttSource:
         return result
 
     def _fetch(self, ctx: Context) -> dict[str, object]:
-        tz = datetime.now(timezone.utc).astimezone().tzinfo or timezone.utc
+        tz = BEIJING
         token = _access_token(ctx)
         headers = {"Authorization": f"Bearer {token}"}
 
@@ -281,7 +282,7 @@ def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, obje
     end_raw = str(payload.get("end") or "").strip()
     if not start_raw:
         raise PluginUiRpcInvalidRequest("请填写开始日期")
-    tz = datetime.now(timezone.utc).astimezone().tzinfo or timezone.utc
+    tz = BEIJING
     body: dict[str, object] = {"summary": summary}
     if all_day:
         try:

@@ -27,6 +27,19 @@ function btn(cls, text, onClick, attrs = {}) {
   n.addEventListener("click", onClick);
   return n;
 }
+const BJ_MS = 8 * 3600 * 1000;  // 北京时间固定偏移，不依赖浏览器本地时区
+// epoch 秒 → 北京时间的年月日时分（用 UTC getter 读偏移后的时刻）
+function bjFields(ts) {
+  const d = new Date(Number(ts) * 1000 + BJ_MS);
+  if (!Number.isFinite(d.getTime())) return null;
+  return { y: d.getUTCFullYear(), mo: d.getUTCMonth(), d: d.getUTCDate(),
+           wd: d.getUTCDay(), h: d.getUTCHours(), mi: d.getUTCMinutes() };
+}
+// 北京时间的"今天"，返回日历日 Date（本地午夜），与 dateOf/diffDays 的口径一致
+function bjToday() {
+  const d = new Date(Date.now() + BJ_MS);
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
 function pad2(n) { return String(n).padStart(2, "0"); }
 function dayKey(iso) { return String(iso).slice(0, 10); }
 function dateOf(iso) { const [y, m, d] = dayKey(iso).split("-").map(Number); return new Date(y, m - 1, d); }
@@ -34,7 +47,6 @@ function dayNum(d) { return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d
 function addDays(d, n) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; }
 function isoDay(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
 function diffDays(a, b) { return dayNum(b) - dayNum(a); }
-function padClock(d) { return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
 function humanDate(d) { return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 周${DOW[d.getDay()]}`; }
 // 把时间拆成日期/时间两段，便于详情里让时间成为视觉主角。
 // 全天读日期（end 是 exclusive，减一天），定时用 epoch 换本地时区。
@@ -46,13 +58,14 @@ function humanParts(ev) {
     const date = isoDay(s) === isoDay(last) ? humanDate(s) : `${humanDate(s)} → ${humanDate(last)}`;
     return { date, time: "全天", raw };
   }
-  const s = new Date(Number(ev.start_ts) * 1000);
-  const e = new Date(Number(ev.end_ts) * 1000);
-  if (!Number.isFinite(s.getTime()) || !Number.isFinite(e.getTime())) {
+  const s = bjFields(ev.start_ts), e = bjFields(ev.end_ts);
+  if (!s || !e) {
     return { date: String(ev.start || ""), time: "", raw };
   }
-  const date = isoDay(s) === isoDay(e) ? humanDate(s) : `${humanDate(s)} → ${humanDate(e)}`;
-  return { date, time: `${padClock(s)} – ${padClock(e)}`, raw };
+  const sd = new Date(s.y, s.mo, s.d), ed = new Date(e.y, e.mo, e.d);
+  const date = isoDay(sd) === isoDay(ed) ? humanDate(sd) : `${humanDate(sd)} → ${humanDate(ed)}`;
+  const clock = (f) => `${pad2(f.h)}:${pad2(f.mi)}`;
+  return { date, time: `${clock(s)} – ${clock(e)}`, raw };
 }
 function humanTime(ev) {
   const p = humanParts(ev);
@@ -96,7 +109,7 @@ function categoryOf(ev) {
 // 时间范围：覆盖所有事件 + 今天，按视图留白；返回每天的像素宽度。
 function spanOf(state) {
   const evs = state.data?.events ?? [];
-  const today = new Date();
+  const today = bjToday();
   let min = null, max = null;
   for (const ev of evs) {
     const s = dateOf(ev.start), e = dateOf(ev.end);
@@ -226,7 +239,7 @@ function renderGantt(state, expanded) {
   inner.append(head);
 
   const body = h("div", "gantt-body");
-  const todayX = diffDays(range.start, new Date()) * range.pxPerDay;
+  const todayX = diffDays(range.start, bjToday()) * range.pxPerDay;
   for (const ev of rows) {
     const cat = categoryOf(ev);
     const line = h("div", "gantt-row");
@@ -284,7 +297,7 @@ function renderForm(state) {
   }
 
   const startDate = document.createElement("input");
-  startDate.type = "date"; startDate.className = "gantt-input"; startDate.value = isoDay(new Date());
+  startDate.type = "date"; startDate.className = "gantt-input"; startDate.value = isoDay(bjToday());
   const allDay = document.createElement("input");
   allDay.type = "checkbox";
   const timeStart = document.createElement("input");
@@ -292,7 +305,7 @@ function renderForm(state) {
   const timeEnd = document.createElement("input");
   timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.value = "10:00";
   const endDate = document.createElement("input");
-  endDate.type = "date"; endDate.className = "gantt-input"; endDate.value = isoDay(new Date());
+  endDate.type = "date"; endDate.className = "gantt-input"; endDate.value = isoDay(bjToday());
 
   const catSel = document.createElement("select");
   catSel.className = "gantt-input";
