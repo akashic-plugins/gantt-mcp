@@ -144,6 +144,29 @@ function rowsOf(state) {
     .sort((a, b) => Number(a.start_ts) - Number(b.start_ts) || String(a.summary).localeCompare(String(b.summary)));
 }
 
+// lazyFetching：事件贴到窗口边缘说明可能还有更多，按需向外扩窗口。
+const EDGE_DAYS = 3;
+const EXPAND_PAD = 30;
+function needMore(data) {
+  if (!data?.ready || !data.events?.length) return null;
+  const ws = data.window_start, we = data.window_end;
+  if (!ws || !we) return null;
+  let min = null, max = null;
+  for (const ev of data.events) {
+    const s = dayKey(ev.start), e = dayKey(ev.end);
+    if (!min || s < min) min = s;
+    if (!max || e > max) max = e;
+  }
+  let start = null, end = null;
+  if (min && min <= isoDay(addDays(parseDay(ws), EDGE_DAYS))) {
+    start = isoDay(addDays(parseDay(min), -EXPAND_PAD));
+  }
+  if (max && max >= isoDay(addDays(parseDay(we), -EDGE_DAYS))) {
+    end = isoDay(addDays(parseDay(max), EXPAND_PAD));
+  }
+  return (start || end) ? { start, end } : null;
+}
+
 function makeScale(range, view, trackW) {
   const scale = h("div", "gantt-scale");
   scale.style.width = `${trackW}px`;
@@ -358,7 +381,8 @@ function renderForm(state) {
       const res = await state.actions.create(payload);
       state.showForm = false;
       state.notice = { text: `已添加「${summary}」`, bad: false };
-      state.actions.refresh();
+      // 新日程可能在窗口外，带着它的日期刷新以触发扩窗。
+      state.actions.refresh({ start: startDate.value, end: endDate.value || startDate.value });
     } catch (err) {
       state.notice = { text: `添加失败：${String(err?.message || err)}`, bad: true };
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "添加"; }
@@ -426,21 +450,32 @@ function mount(host, context) {
     showForm: false,
     notice: null,
     selected: null,
+    seenWindows: new Set(),  // lazyFetching 防循环：已请求过的窗口不再请求
     draw: () => {},
     actions: {
-      refresh: () => load(true),
+      refresh: (need) => { state.seenWindows.clear(); load(true, need); },
       select: (ev) => { state.selected = ev; state.draw(); },
       create: (payload) => context.query("create", payload, { cache: "none" }),
       delete: (payload) => context.query("delete", payload, { cache: "none" }),
     },
   };
 
-  function load(force) {
-    context.query(force ? "refresh" : "snapshot", {}, { cache: force ? "none" : "default" })
+  function load(force, need) {
+    const payload = need ? { ...need } : {};
+    context.query(force ? "refresh" : "snapshot", payload, { cache: force ? "none" : "default" })
       .then((data) => {
         state.data = data;
         mem = data;
         state.draw();
+        // 按需扩窗：事件贴边且这个窗口没要过，才再拉一次；防循环。
+        const more = needMore(data);
+        if (more) {
+          const key = `${more.start || ""}|${more.end || ""}`;
+          if (!state.seenWindows.has(key)) {
+            state.seenWindows.add(key);
+            load(false, more);
+          }
+        }
       })
       .catch((err) => {
         state.data = { ready: false, reason: String(err?.message || err) };

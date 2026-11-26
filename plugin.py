@@ -30,6 +30,13 @@ TOKEN_REL = Path("plugin-data") / "calendar-github" / ".gcp-saved-tokens.json"
 PALETTE = ("sky", "sage", "lavender", "sand", "rose", "slate", "teal", "orange")
 BEIJING = timezone(timedelta(hours=8))  # 全插件统一用北京时间：派生字段、排序、创建都按 UTC+8
 
+# 时间窗口：基础窗口 + 按需扩展（照作者 calendar 插件 / FullCalendar 的做法）
+WINDOW_PAST_DAYS = 30
+WINDOW_FUTURE_DAYS = 120
+WINDOW_PAD_DAYS = 14       # 按需扩展时往外多留的缓冲
+SNAPSHOT_TTL = 30          # 秒，窗口够用时的缓存有效期
+MAX_PAGES_PER_CAL = 20     # 翻页硬上限，防 API 异常时无限循环
+
 
 # ---- token 与 Google API -------------------------------------------------
 
@@ -198,17 +205,45 @@ class GanttSource:
     def __init__(self) -> None:
         self._cache: dict[str, object] | None = None
         self._cached_at = 0.0
+        self._inflight: asyncio.Task | None = None
 
-    async def snapshot(self, ctx: Context) -> dict[str, object]:
+    @staticmethod
+    def _parse_day(value: object) -> date | None:
+        if isinstance(value, str) and len(value) >= 10:
+            try:
+                return date.fromisoformat(value[:10])
+            except ValueError:
+                return None
+        return None
+
+    async def snapshot(self, ctx: Context, *, start: object = None, end: object = None,
+                       refresh: bool = False) -> dict[str, object]:
+        need_start = self._parse_day(start)
+        need_end = self._parse_day(end)
         now = time.monotonic()
-        if self._cache is not None and now - self._cached_at < 30:
-            return self._cache
-        result = await asyncio.to_thread(self._fetch, ctx)
-        self._cache = result
-        self._cached_at = now
-        return result
+        cached = self._cache
+        covers = (
+            cached is not None
+            and (need_start is None or str(cached.get("window_start", "")) <= need_start.isoformat())
+            and (need_end is None or str(cached.get("window_end", "")) >= need_end.isoformat())
+        )
+        if not refresh and covers and now - self._cached_at < SNAPSHOT_TTL:
+            return cached
+        # 多个并发请求合并到同一个在途拉取，不重复打 Google。
+        if self._inflight is not None and not self._inflight.done() and not refresh:
+            return await self._inflight
+        task = asyncio.create_task(self._fetch(ctx, need_start, need_end))
+        self._inflight = task
+        try:
+            result = await task
+            self._cache = result
+            self._cached_at = time.monotonic()
+            return result
+        finally:
+            self._inflight = None
 
-    def _fetch(self, ctx: Context) -> dict[str, object]:
+    def _fetch(self, ctx: Context, need_start: date | None,
+               need_end: date | None) -> dict[str, object]:
         tz = BEIJING
         token = _access_token(ctx)
         headers = {"Authorization": f"Bearer {token}"}
@@ -231,29 +266,41 @@ class GanttSource:
             })
 
         today = datetime.now(tz).date()
-        start = today - timedelta(days=30)
-        end = today + timedelta(days=120)
-        params = urlencode({
+        start = today - timedelta(days=WINDOW_PAST_DAYS)
+        end = today + timedelta(days=WINDOW_FUTURE_DAYS)
+        if need_start is not None and need_start < start:
+            start = need_start - timedelta(days=WINDOW_PAD_DAYS)
+        if need_end is not None and need_end > end:
+            end = need_end + timedelta(days=WINDOW_PAD_DAYS)
+        base_params = {
             "timeMin": datetime(start.year, start.month, start.day, tzinfo=tz).isoformat(),
             "timeMax": datetime(end.year, end.month, end.day, tzinfo=tz).isoformat(),
             "singleEvents": "true",
             "orderBy": "startTime",
-            "maxResults": "500",
-        })
+            "maxResults": "2500",
+        }
         events: list[dict[str, object]] = []
         for cal in calendars:
             cal_id = str(cal["id"])
-            url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events?{params}"
-            try:
-                payload = _http_json(url, headers=headers)
-            except RuntimeError:
-                continue
-            for raw in payload.get("items") or []:
-                if isinstance(raw, Mapping):
-                    ev = _normalize(raw, cal_id=cal_id, cal_name=str(cal["name"]),
-                                    cal_color=str(cal["color"]), tz=tz)
-                    if ev is not None:
-                        events.append(ev)
+            page_token: str | None = None
+            for _page in range(MAX_PAGES_PER_CAL):
+                params = dict(base_params)
+                if page_token:
+                    params["pageToken"] = page_token
+                url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events?{urlencode(params)}"
+                try:
+                    payload = _http_json(url, headers=headers)
+                except RuntimeError:
+                    break  # 单个日历失败跳过，不影响其余
+                for raw in payload.get("items") or []:
+                    if isinstance(raw, Mapping):
+                        ev = _normalize(raw, cal_id=cal_id, cal_name=str(cal["name"]),
+                                        cal_color=str(cal["color"]), tz=tz)
+                        if ev is not None:
+                            events.append(ev)
+                page_token = str(payload.get("nextPageToken") or "") or None
+                if not page_token:
+                    break
         events.sort(key=lambda e: (float(e["start_ts"]), str(e["summary"])))
         return {
             "ready": True,
@@ -357,10 +404,14 @@ _source = GanttSource()
 async def apply(ctx: Context) -> None:
     async def query(method: str, payload: dict[str, object], *, session_id, turn_id):
         if method in ("snapshot", "range"):
-            return await _source.snapshot(ctx)
+            return await _source.snapshot(
+                ctx, start=payload.get("start"), end=payload.get("end"),
+                refresh=bool(payload.get("refresh")),
+            )
         if method == "refresh":
-            _source._cache = None
-            return await _source.snapshot(ctx)
+            return await _source.snapshot(
+                ctx, start=payload.get("start"), end=payload.get("end"), refresh=True,
+            )
         if method == "create":
             return await asyncio.to_thread(_create_event, ctx, payload)
         if method == "delete":
