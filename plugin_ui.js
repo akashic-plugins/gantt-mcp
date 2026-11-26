@@ -99,15 +99,12 @@ function spanOf(state) {
   return { start, end, pxPerDay: VIEW_PX[state.view] * state.scale };
 }
 
+// 一个事件一行：标题放左侧固定列，横条只表示时间跨度，标题不会互相重叠。
 function rowsOf(state) {
-  const map = new Map();
-  for (const ev of state.data?.events ?? []) {
-    if (state.hidden.has(categoryOf(ev).id)) continue;
-    const key = ev.calendar_id;
-    if (!map.has(key)) map.set(key, { calendar: ev.calendar_name, color: ev.color, events: [] });
-    map.get(key).events.push(ev);
-  }
-  return [...map.values()];
+  return (state.data?.events ?? [])
+    .filter((ev) => !state.hidden.has(categoryOf(ev).id))
+    .slice()
+    .sort((a, b) => Number(a.start_ts) - Number(b.start_ts) || String(a.summary).localeCompare(String(b.summary)));
 }
 
 function makeScale(range, view, trackW) {
@@ -147,7 +144,8 @@ function renderGantt(state, expanded) {
   const range = spanOf(state);
   const totalDays = Math.max(1, diffDays(range.start, range.end));
   const trackW = Math.ceil(totalDays * range.pxPerDay);
-  const labelW = expanded ? 116 : 82;
+  // 标题放左侧固定列，需要比日历名更宽。
+  const labelW = expanded ? 168 : 128;
   const rows = rowsOf(state);
 
   // 工具条：视图切换 + 缩放 + 新建 + 刷新 + 计数
@@ -205,30 +203,26 @@ function renderGantt(state, expanded) {
 
   const body = h("div", "gantt-body");
   const todayX = diffDays(range.start, new Date()) * range.pxPerDay;
-  for (const row of rows) {
+  for (const ev of rows) {
+    const cat = categoryOf(ev);
     const line = h("div", "gantt-row");
-    const label = h("div", "gantt-row-label", row.calendar);
+    const label = h("div", "gantt-row-label");
     label.style.flexBasis = `${labelW}px`;
     label.style.width = `${labelW}px`;
-    label.title = row.calendar;
+    label.append(h("span", `gantt-dot cal-c-${cat.color}`), h("span", "gantt-row-name", ev.summary));
+    label.title = `${ev.summary}\n${ev.calendar_name}`;
     line.append(label);
     const lane = h("div", "gantt-lane");
     lane.style.width = `${trackW}px`;
-    for (const ev of row.events) {
-      const offset = diffDays(range.start, dateOf(ev.start));
-      const days = Math.max(1, diffDays(dateOf(ev.start), dateOf(ev.end)));
-      const cat = categoryOf(ev);
-      const barW = Math.max(days * range.pxPerDay - 2, 18);
-      const barEl = h("div", `gantt-bar cal-c-${cat.color}${ev.all_day ? " is-allday" : ""}`);
-      barEl.style.left = `${offset * range.pxPerDay}px`;
-      barEl.style.width = `${barW}px`;
-      barEl.title = `${ev.summary}\n${ev.start}${ev.all_day ? "" : " → " + ev.end}${ev.location ? "\n" + ev.location : ""}`;
-      // 宽条文字放条内；窄条（多数 1 天日程）把标题放到条外侧，不再截成 "Ve…"。
-      if (barW >= 96) barEl.textContent = ev.summary;
-      else { barEl.classList.add("has-cap"); barEl.append(h("span", "gantt-bar-cap", ev.summary)); }
-      barEl.addEventListener("click", () => state.actions.select(ev));
-      lane.append(barEl);
-    }
+    const offset = diffDays(range.start, dateOf(ev.start));
+    const days = Math.max(1, diffDays(dateOf(ev.start), dateOf(ev.end)));
+    const barW = Math.max(days * range.pxPerDay - 2, 8);
+    const barEl = h("div", `gantt-bar cal-c-${cat.color}${ev.all_day ? " is-allday" : ""}`);
+    barEl.style.left = `${offset * range.pxPerDay}px`;
+    barEl.style.width = `${barW}px`;
+    barEl.title = `${ev.summary}\n${ev.start}${ev.all_day ? "" : " → " + ev.end}${ev.location ? "\n" + ev.location : ""}`;
+    barEl.addEventListener("click", () => state.actions.select(ev));
+    lane.append(barEl);
     if (todayX >= 0 && todayX <= trackW) {
       const marker = h("div", "gantt-today");
       marker.style.left = `${todayX}px`;

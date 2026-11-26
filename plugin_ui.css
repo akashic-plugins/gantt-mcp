@@ -101,11 +101,13 @@
   color: var(--ak-ink-secondary);
   background: var(--ak-paper-sheet);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   border-right: 1px solid var(--ak-rule-default);
 }
 .gantt-head-label { z-index: 6; color: var(--ak-ink-muted); font-weight: 600; }
+.gantt-row-label { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.gantt-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; }
+.gantt-row-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .gantt-scale, .gantt-lane { position: relative; flex: 0 0 auto; }
 .gantt-scale {
@@ -127,34 +129,18 @@
 .gantt-row { min-height: 26px; border-bottom: 1px solid var(--ak-rule-subtle); }
 .gantt-lane { min-height: 26px; }
 
+/* 每行一个事件，标题在左侧固定列，横条只表示时间跨度，不承载文字。 */
 .gantt-bar {
   position: absolute;
-  top: 5px;
-  height: 16px;
+  top: 7px;
+  height: 12px;
   border-radius: 4px;
-  padding: 0 5px;
-  font-size: 0.68em;
-  line-height: 16px;
-  color: var(--ak-ink-primary);
-  white-space: nowrap;
   cursor: pointer;
   border: 1px solid transparent;
+  min-width: 6px;
 }
-/* 宽条：条内文字仍截断。窄条：文字在条外单独一行完整显示。 */
-.gantt-bar:not(.has-cap) { overflow: hidden; text-overflow: ellipsis; }
 .gantt-bar:hover { border-color: var(--ak-rule-focus); z-index: 2; }
 .gantt-bar.is-allday { border-style: dashed; }
-.gantt-bar-cap {
-  position: absolute;
-  left: calc(100% + 4px);
-  top: 0;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--ak-ink-secondary);
-  line-height: 16px;
-  pointer-events: none;
-}
 
 .gantt-today {
   position: absolute;
