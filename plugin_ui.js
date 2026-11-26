@@ -36,19 +36,27 @@ function isoDay(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2
 function diffDays(a, b) { return dayNum(b) - dayNum(a); }
 function padClock(d) { return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
 function humanDate(d) { return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 周${DOW[d.getDay()]}`; }
-// 给人看的时间：全天读日期（end 是 exclusive，减一天），定时用 epoch 换本地时区。
-function humanTime(ev) {
+// 把时间拆成日期/时间两段，便于详情里让时间成为视觉主角。
+// 全天读日期（end 是 exclusive，减一天），定时用 epoch 换本地时区。
+function humanParts(ev) {
+  const raw = `${ev.start}${ev.all_day ? "" : " → " + ev.end}`;
   if (ev.all_day) {
     const s = dateOf(ev.start);
     const last = addDays(dateOf(ev.end), -1);
-    return isoDay(s) === isoDay(last) ? `${humanDate(s)} 全天` : `${humanDate(s)} 至 ${humanDate(last)} 全天`;
+    const date = isoDay(s) === isoDay(last) ? humanDate(s) : `${humanDate(s)} → ${humanDate(last)}`;
+    return { date, time: "全天", raw };
   }
   const s = new Date(Number(ev.start_ts) * 1000);
   const e = new Date(Number(ev.end_ts) * 1000);
-  if (!Number.isFinite(s.getTime()) || !Number.isFinite(e.getTime())) return `${ev.start} → ${ev.end}`;
-  return isoDay(s) === isoDay(e)
-    ? `${humanDate(s)} ${padClock(s)} – ${padClock(e)}`
-    : `${humanDate(s)} ${padClock(s)} 至 ${humanDate(e)} ${padClock(e)}`;
+  if (!Number.isFinite(s.getTime()) || !Number.isFinite(e.getTime())) {
+    return { date: String(ev.start || ""), time: "", raw };
+  }
+  const date = isoDay(s) === isoDay(e) ? humanDate(s) : `${humanDate(s)} → ${humanDate(e)}`;
+  return { date, time: `${padClock(s)} – ${padClock(e)}`, raw };
+}
+function humanTime(ev) {
+  const p = humanParts(ev);
+  return `${p.date} ${p.time}`.trim();
 }
 function mondayOf(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const w = (x.getDay() + 6) % 7; x.setDate(x.getDate() - w); return x; }
 function firstOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
@@ -353,9 +361,13 @@ function renderPopover(ev, state, close) {
   const confirm = { on: false, timer: null };
   box.append(btn("gantt-pop-close", "×", close));
   box.append(h("strong", "gantt-pop-title", ev.summary));
-  const meta = h("div", "gantt-pop-meta", humanTime(ev));
-  meta.title = `${ev.start}${ev.all_day ? "" : " → " + ev.end}`;  // 鼠标悬停仍可看原始 ISO
-  box.append(meta);
+  const parts = humanParts(ev);
+  const when = h("div", "gantt-pop-when");
+  when.append(h("div", "gantt-pop-date", parts.date));
+  const timeEl = h("div", `gantt-pop-time${ev.all_day ? " is-allday" : ""}`, parts.time);
+  timeEl.title = parts.raw;  // 悬停仍可看原始 ISO
+  when.append(timeEl);
+  box.append(when);
   if (ev.location) box.append(h("div", "gantt-pop-meta", ev.location));
   if (ev.description) box.append(h("p", "gantt-pop-desc", ev.description));
   if (ev.html_link) {
