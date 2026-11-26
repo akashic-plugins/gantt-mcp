@@ -358,10 +358,49 @@ function renderGantt(state, expanded) {
   scroll.append(inner);
   root.append(scroll);
 
+  // 自绘横向滚动条：原生滚动条被宿主全局样式盖住，自己画一个保证常驻。
+  const hbar = h("div", "gantt-hscroll");
+  const hthumb = h("div", "gantt-hthumb");
+  hbar.append(hthumb);
+  root.append(hbar);
+  const syncHbar = () => {
+    const view = scroll.clientWidth, total = scroll.scrollWidth;
+    if (!view || total <= view + 1) { hbar.style.display = "none"; return; }
+    hbar.style.display = "block";
+    const ratio = view / total;
+    const thumbW = Math.max(24, Math.floor(view * ratio));
+    hthumb.style.width = `${thumbW}px`;
+    const maxLeft = view - thumbW;
+    const left = total > view ? (scroll.scrollLeft / (total - view)) * maxLeft : 0;
+    hthumb.style.left = `${Math.max(0, Math.min(maxLeft, left))}px`;
+  };
+  scroll.addEventListener("scroll", syncHbar, { passive: true });
+  let dragX = null, dragLeft = 0;
+  hthumb.addEventListener("pointerdown", (e) => {
+    dragX = e.clientX;
+    dragLeft = parseFloat(hthumb.style.left) || 0;
+    hthumb.setPointerCapture(e.pointerId);
+    hthumb.classList.add("is-dragging");
+    e.preventDefault();
+  });
+  hthumb.addEventListener("pointermove", (e) => {
+    if (dragX == null) return;
+    const view = scroll.clientWidth, total = scroll.scrollWidth;
+    const thumbW = hthumb.offsetWidth, maxLeft = Math.max(0, view - thumbW);
+    const next = Math.max(0, Math.min(maxLeft, dragLeft + (e.clientX - dragX)));
+    hthumb.style.left = `${next}px`;
+    scroll.scrollLeft = maxLeft > 0 ? (next / maxLeft) * (total - view) : 0;
+  });
+  const endDrag = () => { dragX = null; hthumb.classList.remove("is-dragging"); };
+  hthumb.addEventListener("pointerup", endDrag);
+  hthumb.addEventListener("pointercancel", endDrag);
+  requestAnimationFrame(syncHbar);
+
   // 画完滚到今天附近，避免只看到最早一端。
   requestAnimationFrame(() => {
     if (!scroll.isConnected) return;
     scroll.scrollLeft = Math.max(0, todayX - scroll.clientWidth / 3);
+    syncHbar();
   });
   return root;
 }
