@@ -306,8 +306,9 @@ def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, obje
             edt = edt.replace(tzinfo=tz)
         if edt <= sdt:
             raise PluginUiRpcInvalidRequest("结束时间要晚于开始时间")
-        body["start"] = {"dateTime": sdt.isoformat(timespec="minutes")}
-        body["end"] = {"dateTime": edt.isoformat(timespec="minutes")}
+        # Google Calendar 要求 RFC3339 dateTime 带秒，缺秒会 400 Bad Request。
+        body["start"] = {"dateTime": sdt.isoformat(timespec="seconds")}
+        body["end"] = {"dateTime": edt.isoformat(timespec="seconds")}
     category = str(payload.get("category") or "").strip()
     if category and category != "none":
         body["extendedProperties"] = {"private": {"category": category}}
