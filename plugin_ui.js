@@ -1,11 +1,15 @@
-// gantt-mcp 侧栏甘特面板：时间横轴 + 任务横条，分类着色、图例过滤、周/月缩放。
-// 视觉沿用作者 calendar 插件的透亮色板与主题 token。
+// gantt-mcp 侧栏甘特面板：时间横轴 + 任务横条，日/周/月三种排版，分类着色过滤，前端直接新建日程。
 
 const ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5h9M2 8h12M2 12.5h7"/><path d="M4 2v3M9 6.5v3M6 11v3"/></svg>';
 const DOW = ["日", "一", "二", "三", "四", "五", "六"];
 const PALETTE = ["sky", "sage", "lavender", "sand", "rose", "slate", "teal", "orange"];
 const HIDDEN_KEY = "akashic.gantt.hidden-cats.v1";
-const ZOOM_KEY = "akashic.gantt.zoom.v1";
+const VIEW_KEY = "akashic.gantt.view.v1";
+const SCALE_KEY = "akashic.gantt.scale.v1";
+
+// 每天基础像素：日视图精细、周视图按周聚合、月视图按月聚合。
+const VIEW_PX = { day: 36, week: 13, month: 4.6 };
+const VIEW_LABEL = { day: "日", week: "周", month: "月" };
 
 let mem = null;
 
@@ -25,18 +29,25 @@ function btn(cls, text, onClick, attrs = {}) {
 }
 function pad2(n) { return String(n).padStart(2, "0"); }
 function dayKey(iso) { return String(iso).slice(0, 10); }
-function parseDay(iso) { const [y, m, d] = dayKey(iso).split("-").map(Number); return new Date(y, m - 1, d); }
-function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+function dateOf(iso) { const [y, m, d] = dayKey(iso).split("-").map(Number); return new Date(y, m - 1, d); }
+function dayNum(d) { return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000); }
+function addDays(d, n) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; }
 function isoDay(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
-function diffDays(a, b) { return Math.round((parseDay(b) - parseDay(a)) / 86400000); }
+function diffDays(a, b) { return dayNum(b) - dayNum(a); }
+function mondayOf(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const w = (x.getDay() + 6) % 7; x.setDate(x.getDate() - w); return x; }
+function firstOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
+function addMonths(d, n) { return new Date(d.getFullYear(), d.getMonth() + n, 1); }
+function daysInMonth(d) { return new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); }
 
 function readHidden() {
   try { const v = JSON.parse(localStorage.getItem(HIDDEN_KEY) || "[]"); return Array.isArray(v) ? new Set(v) : new Set(); }
   catch { return new Set(); }
 }
 function writeHidden(set) { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...set])); } catch {} }
-function readZoom() { try { return Number(localStorage.getItem(ZOOM_KEY)) || 26; } catch { return 26; } }
-function writeZoom(v) { try { localStorage.setItem(ZOOM_KEY, String(v)); } catch {} }
+function readView() { try { const v = localStorage.getItem(VIEW_KEY); return VIEW_PX[v] ? v : "week"; } catch { return "week"; } }
+function writeView(v) { try { localStorage.setItem(VIEW_KEY, v); } catch {} }
+function readScale() { try { const n = Number(localStorage.getItem(SCALE_KEY)); return Number.isFinite(n) && n > 0 ? Math.min(2.4, Math.max(0.6, n)) : 1; } catch { return 1; } }
+function writeScale(v) { try { localStorage.setItem(SCALE_KEY, String(v)); } catch {} }
 
 // 分类推断：优先显式标记，再按日历名/标题关键词，与 calendar 的 categories 风格一致。
 const CAT_RULES = [
@@ -58,22 +69,37 @@ function categoryOf(ev) {
   return { id: color, label: ev.calendar_name || "日程", color };
 }
 
+// 时间范围：覆盖所有事件 + 今天，按视图留白；返回每天的像素宽度。
 function spanOf(state) {
   const evs = state.data?.events ?? [];
+  const today = new Date();
   let min = null, max = null;
   for (const ev of evs) {
-    const s = dayKey(ev.start), e = dayKey(ev.end);
+    const s = dateOf(ev.start), e = dateOf(ev.end);
     if (!min || s < min) min = s;
     if (!max || e > max) max = e;
   }
-  const today = isoDay(new Date());
-  if (!min || min > today) min = today;
-  if (!max || max < today) max = today;
-  return { start: addDays(parseDay(min), -1), end: addDays(parseDay(max), 2) };
+  let start, end;
+  if (state.view === "day") {
+    const lo = min && min < today ? min : today;
+    const hi = max && max > today ? max : today;
+    start = addDays(lo, -4);
+    end = addDays(hi, 7);
+  } else if (state.view === "week") {
+    const lo = min && min < today ? min : today;
+    const hi = max && max > today ? max : today;
+    start = mondayOf(addDays(lo, -7));
+    end = addDays(mondayOf(addDays(hi, 14)), 7);
+  } else {
+    const lo = min && min < today ? min : today;
+    const hi = max && max > today ? max : today;
+    start = firstOfMonth(addMonths(lo, -1));
+    end = addMonths(hi, 2);
+  }
+  return { start, end, pxPerDay: VIEW_PX[state.view] * state.scale };
 }
 
 function rowsOf(state) {
-  // 同日历一行，按日历分组；甘特条是日历里的各事件。
   const map = new Map();
   for (const ev of state.data?.events ?? []) {
     if (state.hidden.has(categoryOf(ev).id)) continue;
@@ -84,23 +110,68 @@ function rowsOf(state) {
   return [...map.values()];
 }
 
+function makeScale(range, view, trackW) {
+  const scale = h("div", "gantt-scale");
+  scale.style.width = `${trackW}px`;
+  if (view === "day") {
+    let c = new Date(range.start);
+    while (c < range.end) {
+      const tick = h("div", "gantt-tick", c.getDate() === 1 ? `${c.getMonth() + 1}月` : String(c.getDate()));
+      tick.style.width = `${range.pxPerDay}px`;
+      if (c.getDay() === 0 || c.getDay() === 6) tick.classList.add("is-weekend");
+      scale.append(tick);
+      c = addDays(c, 1);
+    }
+  } else if (view === "week") {
+    let c = new Date(range.start);
+    while (c < range.end) {
+      const tick = h("div", "gantt-tick", `${c.getMonth() + 1}/${c.getDate()}`);
+      tick.style.width = `${7 * range.pxPerDay}px`;
+      scale.append(tick);
+      c = addDays(c, 7);
+    }
+  } else {
+    let c = new Date(range.start);
+    while (c < range.end) {
+      const tick = h("div", "gantt-tick", `${c.getFullYear()}-${pad2(c.getMonth() + 1)}`);
+      tick.style.width = `${daysInMonth(c) * range.pxPerDay}px`;
+      scale.append(tick);
+      c = addMonths(c, 1);
+    }
+  }
+  return scale;
+}
+
 function renderGantt(state, expanded) {
   const root = h("div", "gantt-root");
-  const { start, end } = spanOf(state);
-  const totalDays = Math.max(1, Math.round((end - start) / 86400000));
-  const cell = state.zoom;
-  const labelW = expanded ? 120 : 84;
+  const range = spanOf(state);
+  const totalDays = Math.max(1, diffDays(range.start, range.end));
+  const trackW = Math.ceil(totalDays * range.pxPerDay);
+  const labelW = expanded ? 116 : 82;
   const rows = rowsOf(state);
 
-  // 工具条
+  // 工具条：视图切换 + 缩放 + 新建 + 刷新 + 计数
   const bar = h("div", "gantt-toolbar");
+  const views = h("div", "gantt-seg");
+  for (const v of ["day", "week", "month"]) {
+    const b = btn(`gantt-seg-btn${state.view === v ? " is-on" : ""}`, VIEW_LABEL[v], () => {
+      state.view = v; writeView(v); state.draw();
+    });
+    views.append(b);
+  }
   bar.append(
-    btn("gantt-btn", "−", () => { state.zoom = Math.max(10, state.zoom - 6); writeZoom(state.zoom); state.draw(); }, { "data-tip": "缩小" }),
-    btn("gantt-btn", "+", () => { state.zoom = Math.min(80, state.zoom + 6); writeZoom(state.zoom); state.draw(); }, { "data-tip": "放大" }),
+    views,
+    btn("gantt-btn", "−", () => { state.scale = Math.max(0.6, state.scale - 0.2); writeScale(state.scale); state.draw(); }, { "data-tip": "缩小" }),
+    btn("gantt-btn", "+", () => { state.scale = Math.min(2.4, state.scale + 0.2); writeScale(state.scale); state.draw(); }, { "data-tip": "放大" }),
+    btn("gantt-btn gantt-new", "＋ 新建日程", () => { state.showForm = !state.showForm; state.draw(); }),
     btn("gantt-btn", "刷新", () => state.actions.refresh()),
     h("span", "gantt-count", `${state.data?.events?.length ?? 0} 项`),
   );
   root.append(bar);
+
+  // 新建日程表单
+  if (state.showForm) root.append(renderForm(state));
+  if (state.notice) root.append(h("div", `gantt-notice${state.notice.bad ? " is-bad" : ""}`, state.notice.text));
 
   // 图例（可点击过滤）
   const legend = h("div", "gantt-legend");
@@ -112,48 +183,44 @@ function renderGantt(state, expanded) {
   }
   for (const [id, c] of state.cats) {
     const on = !state.hidden.has(id);
-    const chip = btn(`gantt-chip cal-c-${c.color}${on ? "" : " is-off"}`, `${c.label} ${counts.get(id) || 0}`, () => {
+    legend.append(btn(`gantt-chip cal-c-${c.color}${on ? "" : " is-off"}`, `${c.label} ${counts.get(id) || 0}`, () => {
       if (state.hidden.has(id)) state.hidden.delete(id); else state.hidden.add(id);
       writeHidden(state.hidden);
       state.draw();
-    });
-    legend.append(chip);
+    }));
   }
   root.append(legend);
 
-  // 时间刻度
-  const trackW = totalDays * cell;
-  const head = h("div", "gantt-head");
-  head.append(h("div", "gantt-head-label", ""));
-  const scale = h("div", "gantt-scale");
-  scale.style.width = `${trackW}px`;
-  let cursor = new Date(start);
-  while (cursor < end) {
-    const step = state.zoom <= 16 ? 7 : state.zoom <= 32 ? 2 : 1;
-    const tick = h("div", "gantt-tick", state.zoom <= 16 ? `${cursor.getMonth() + 1}/${cursor.getDate()}` : `${cursor.getDate()}`);
-    tick.style.width = `${step * cell}px`;
-    scale.append(tick);
-    cursor = addDays(cursor, step);
-  }
-  head.append(scale);
-  root.append(head);
+  // 横向滚动容器：刻度与所有行一起滚动，左侧日历名 sticky 固定。
+  const scroll = h("div", "gantt-scroll");
+  const inner = h("div", "gantt-inner");
+  inner.style.width = `${labelW + trackW}px`;
 
-  // 今天竖线位置
-  const todayX = diffDays(isoDay(start), isoDay(new Date())) * cell;
+  const head = h("div", "gantt-head");
+  const headLabel = h("div", "gantt-head-label", VIEW_LABEL[state.view]);
+  headLabel.style.flexBasis = `${labelW}px`;
+  headLabel.style.width = `${labelW}px`;
+  head.append(headLabel, makeScale(range, state.view, trackW));
+  inner.append(head);
 
   const body = h("div", "gantt-body");
+  const todayX = diffDays(range.start, new Date()) * range.pxPerDay;
   for (const row of rows) {
     const line = h("div", "gantt-row");
-    line.append(h("div", "gantt-row-label", row.calendar));
+    const label = h("div", "gantt-row-label", row.calendar);
+    label.style.flexBasis = `${labelW}px`;
+    label.style.width = `${labelW}px`;
+    label.title = row.calendar;
+    line.append(label);
     const lane = h("div", "gantt-lane");
     lane.style.width = `${trackW}px`;
     for (const ev of row.events) {
-      const offset = diffDays(isoDay(start), dayKey(ev.start));
-      const days = Math.max(1, diffDays(dayKey(ev.start), dayKey(ev.end)));
+      const offset = diffDays(range.start, dateOf(ev.start));
+      const days = Math.max(1, diffDays(dateOf(ev.start), dateOf(ev.end)));
       const cat = categoryOf(ev);
       const barEl = h("div", `gantt-bar cal-c-${cat.color}${ev.all_day ? " is-allday" : ""}`, ev.summary);
-      barEl.style.left = `${offset * cell}px`;
-      barEl.style.width = `${Math.max(days * cell - 2, 10)}px`;
+      barEl.style.left = `${offset * range.pxPerDay}px`;
+      barEl.style.width = `${Math.max(days * range.pxPerDay - 2, 20)}px`;
       barEl.title = `${ev.summary}\n${ev.start}${ev.all_day ? "" : " → " + ev.end}${ev.location ? "\n" + ev.location : ""}`;
       barEl.addEventListener("click", () => state.actions.select(ev));
       lane.append(barEl);
@@ -166,11 +233,99 @@ function renderGantt(state, expanded) {
     line.append(lane);
     body.append(line);
   }
-  if (!rows.length) {
-    body.append(h("div", "gantt-empty", "当前筛选下没有日程"));
-  }
-  root.append(body);
+  if (!rows.length) body.append(h("div", "gantt-empty", "当前筛选下没有日程"));
+  inner.append(body);
+  scroll.append(inner);
+  root.append(scroll);
+
+  // 画完滚到今天附近，避免只看到最早一端。
+  requestAnimationFrame(() => {
+    if (!scroll.isConnected) return;
+    scroll.scrollLeft = Math.max(0, todayX - scroll.clientWidth / 3);
+  });
   return root;
+}
+
+function renderForm(state) {
+  const form = h("form", "gantt-form");
+  const title = document.createElement("input");
+  title.type = "text"; title.className = "gantt-input"; title.placeholder = "日程标题";
+  title.required = true; title.maxLength = 200;
+
+  const calSel = document.createElement("select");
+  calSel.className = "gantt-input";
+  for (const c of state.data?.calendars ?? []) {
+    const o = document.createElement("option");
+    o.value = c.id; o.textContent = c.name;
+    if (c.primary) o.selected = true;
+    calSel.append(o);
+  }
+
+  const startDate = document.createElement("input");
+  startDate.type = "date"; startDate.className = "gantt-input"; startDate.value = isoDay(new Date());
+  const allDay = document.createElement("input");
+  allDay.type = "checkbox";
+  const timeStart = document.createElement("input");
+  timeStart.type = "time"; timeStart.className = "gantt-input"; timeStart.value = "09:00";
+  const timeEnd = document.createElement("input");
+  timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.value = "10:00";
+  const endDate = document.createElement("input");
+  endDate.type = "date"; endDate.className = "gantt-input"; endDate.value = isoDay(new Date());
+
+  const catSel = document.createElement("select");
+  catSel.className = "gantt-input";
+  const noneOpt = document.createElement("option"); noneOpt.value = "none"; noneOpt.textContent = "无分类";
+  catSel.append(noneOpt);
+  for (const r of CAT_RULES) { const o = document.createElement("option"); o.value = r.id; o.textContent = r.label; catSel.append(o); }
+
+  const timeRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始"), timeStart, h("label", "gantt-fl", "结束"), timeEnd]);
+  const endRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "结束日"), endDate]);
+  function syncAllDay() {
+    timeRow.style.display = allDay.checked ? "none" : "flex";
+    endRow.style.display = allDay.checked ? "flex" : "none";
+  }
+  allDay.addEventListener("change", syncAllDay);
+  syncAllDay();
+
+  form.append(
+    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "标题"), title]),
+    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "日历"), calSel]),
+    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "全天"), allDay]),
+    timeRow,
+    endRow,
+    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "分类"), catSel]),
+    h("div", "gantt-form-actions", null, [
+      btn("gantt-btn", "取消", () => { state.showForm = false; state.notice = null; state.draw(); }),
+      btn("gantt-btn gantt-submit", "添加", () => submit()),
+    ]),
+  );
+
+  async function submit() {
+    const summary = title.value.trim();
+    if (!summary) { title.focus(); return; }
+    const payload = {
+      summary,
+      calendar_id: calSel.value,
+      all_day: allDay.checked,
+      category: catSel.value,
+      start: allDay.checked ? startDate.value : `${startDate.value}T${timeStart.value}`,
+      end: allDay.checked ? (endDate.value || startDate.value) : `${startDate.value}T${timeEnd.value}`,
+    };
+    const submitBtn = form.querySelector(".gantt-submit");
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "添加中…"; }
+    try {
+      const res = await state.actions.create(payload);
+      state.showForm = false;
+      state.notice = { text: `已添加「${summary}」`, bad: false };
+      state.actions.refresh();
+    } catch (err) {
+      state.notice = { text: `添加失败：${String(err?.message || err)}`, bad: true };
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "添加"; }
+      state.draw();
+    }
+  }
+  form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+  return form;
 }
 
 function renderPopover(ev, close) {
@@ -194,12 +349,16 @@ function mount(host, context) {
     data: mem,
     cats: new Map(),
     hidden: readHidden(),
-    zoom: readZoom(),
+    view: readView(),
+    scale: readScale(),
+    showForm: false,
+    notice: null,
     selected: null,
     draw: () => {},
     actions: {
       refresh: () => load(true),
       select: (ev) => { state.selected = ev; state.draw(); },
+      create: (payload) => context.query("create", payload, { cache: "none" }),
     },
   };
 

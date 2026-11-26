@@ -264,6 +264,68 @@ class GanttSource:
         }
 
 
+def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
+    """用 calendar 的令牌在指定日历新建日程；成功后让快照缓存失效。"""
+    summary = str(payload.get("summary") or "").strip()
+    if not summary:
+        raise PluginUiRpcInvalidRequest("日程标题不能为空")
+    cal_id = str(payload.get("calendar_id") or "").strip()
+    if not cal_id:
+        raise PluginUiRpcInvalidRequest("请选择一个日历")
+    known = {str(c["id"]) for c in (_source._cache or {}).get("calendars", [])}
+    if known and cal_id not in known:
+        raise PluginUiRpcInvalidRequest("所选日历不在列表中，请刷新后重试")
+
+    all_day = bool(payload.get("all_day"))
+    start_raw = str(payload.get("start") or "").strip()
+    end_raw = str(payload.get("end") or "").strip()
+    if not start_raw:
+        raise PluginUiRpcInvalidRequest("请填写开始日期")
+    tz = datetime.now(timezone.utc).astimezone().tzinfo or timezone.utc
+    body: dict[str, object] = {"summary": summary}
+    if all_day:
+        try:
+            sd = date.fromisoformat(start_raw[:10])
+            ed = date.fromisoformat((end_raw or start_raw)[:10])
+        except ValueError:
+            raise PluginUiRpcInvalidRequest("日期格式不正确") from None
+        if ed < sd:
+            raise PluginUiRpcInvalidRequest("结束日期不能早于开始日期")
+        # Google 全天事件的 end 是 exclusive，用户填的结束日期是 inclusive，+1 天。
+        body["start"] = {"date": sd.isoformat()}
+        body["end"] = {"date": (ed + timedelta(days=1)).isoformat()}
+    else:
+        try:
+            sdt = datetime.fromisoformat(start_raw)
+            edt = datetime.fromisoformat(end_raw or start_raw)
+        except ValueError:
+            raise PluginUiRpcInvalidRequest("时间格式不正确") from None
+        if sdt.tzinfo is None:
+            sdt = sdt.replace(tzinfo=tz)
+        if edt.tzinfo is None:
+            edt = edt.replace(tzinfo=tz)
+        if edt <= sdt:
+            raise PluginUiRpcInvalidRequest("结束时间要晚于开始时间")
+        body["start"] = {"dateTime": sdt.isoformat(timespec="minutes")}
+        body["end"] = {"dateTime": edt.isoformat(timespec="minutes")}
+    category = str(payload.get("category") or "").strip()
+    if category and category != "none":
+        body["extendedProperties"] = {"private": {"category": category}}
+    location = str(payload.get("location") or "").strip()
+    if location:
+        body["location"] = location
+
+    token = _access_token(ctx)
+    created = _http_json(
+        f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events",
+        method="POST",
+        body=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    _source._cache = None
+    return {"ok": True, "id": str(created.get("id") or ""), "summary": summary}
+
+
 _source = GanttSource()
 
 
@@ -274,6 +336,8 @@ async def apply(ctx: Context) -> None:
         if method == "refresh":
             _source._cache = None
             return await _source.snapshot(ctx)
+        if method == "create":
+            return await asyncio.to_thread(_create_event, ctx, payload)
         if method == "summary":
             try:
                 data = await _source.snapshot(ctx)
