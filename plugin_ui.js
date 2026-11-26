@@ -282,6 +282,7 @@ function renderForm(state) {
   catSel.append(noneOpt);
   for (const r of CAT_RULES) { const o = document.createElement("option"); o.value = r.id; o.textContent = r.label; catSel.append(o); }
 
+  const startRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始日"), startDate]);
   const timeRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始"), timeStart, h("label", "gantt-fl", "结束"), timeEnd]);
   const endRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "结束日"), endDate]);
   function syncAllDay() {
@@ -295,6 +296,7 @@ function renderForm(state) {
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "标题"), title]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "日历"), calSel]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "全天"), allDay]),
+    startRow,
     timeRow,
     endRow,
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "分类"), catSel]),
