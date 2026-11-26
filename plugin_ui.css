@@ -81,8 +81,8 @@
   overflow: auto;
   border: 1px solid var(--ak-rule-subtle);
   border-radius: 6px;
-  /* 自定义 webkit 滚动条：强制常驻占位，不随停止滚动而隐藏 */
-  scrollbar-color: var(--ak-rule-default) var(--ak-paper-quiet);
+  /* 只留 ::-webkit-scrollbar：它把滚动条从 overlay 切成经典常驻款。
+     不要加 scrollbar-color，标准属性会让 Chrome 无视 ::-webkit-scrollbar 规则。 */
 }
 .gantt-scroll::-webkit-scrollbar { width: 11px; height: 11px; }
 .gantt-scroll::-webkit-scrollbar-track { background: var(--ak-paper-quiet); border-radius: 6px; }
