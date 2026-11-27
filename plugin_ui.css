@@ -156,15 +156,22 @@
 }
 .gantt-tick.is-weekend { background: var(--ak-paper-quiet); }
 
-.gantt-row { min-height: 26px; border-bottom: 1px solid var(--ak-rule-subtle); }
-.gantt-lane { min-height: 26px; }
+.gantt-row { min-height: 32px; border-bottom: 1px solid var(--ak-rule-subtle); }
+.gantt-lane { min-height: 32px; }
 
-/* 每行一个事件，标题在左侧固定列，横条只表示时间跨度，不承载文字。 */
+/* 每行一个事件，条内显示标题：条加宽加高，文字截断用省略号。 */
 .gantt-bar {
   position: absolute;
-  top: 7px;
-  height: 12px;
+  top: 6px;
+  height: 20px;
   border-radius: 4px;
+  padding: 0 6px;
+  font-size: 0.72em;
+  line-height: 20px;
+  color: var(--ak-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   border: 1px solid transparent;
   min-width: 6px;

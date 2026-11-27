@@ -338,11 +338,15 @@ function renderGantt(state, expanded) {
     lane.style.width = `${trackW}px`;
     const offset = diffDays(range.start, dateOf(ev.start));
     const days = Math.max(1, diffDays(dateOf(ev.start), dateOf(ev.end)));
-    const barW = Math.max(days * range.pxPerDay - 2, 8);
+    // 条宽兼顾真实时长和可读性：至少放得下标题（按字数估），最多 240px。
+    const title = String(ev.summary ?? "");
+    const minW = Math.min(240, Math.max(58, title.length * 10 + 18));
+    const barW = Math.max(days * range.pxPerDay - 2, minW);
     const barEl = h("div", `gantt-bar cal-c-${cat.color}${ev.all_day ? " is-allday" : ""}`);
     barEl.style.left = `${offset * range.pxPerDay}px`;
     barEl.style.width = `${barW}px`;
     barEl.title = `${ev.summary}\n${humanTime(ev)}${ev.location ? "\n" + ev.location : ""}`;
+    barEl.textContent = title;  // 条内直接显示标题
     barEl.addEventListener("click", () => state.actions.select(ev));
     lane.append(barEl);
     if (todayX >= 0 && todayX <= trackW) {
