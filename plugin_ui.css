@@ -305,6 +305,26 @@
 .gantt-bar.imp-low  { background: color-mix(in srgb, #94a3b8 26%, transparent); }  /* 低=蓝灰 */
 .gantt-imp-key { font-size: 0.68em; color: var(--ak-ink-muted); }
 
+.gantt-panel.is-narrow { padding: 6px 2px; gap: 6px; font-size: 0.95em; }
+/* 手机上时间轴恢复原生触摸滑动；自绘条留作常驻位置指示 */
+.gantt-panel.is-narrow .gantt-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.gantt-panel.is-narrow .gantt-hscroll { height: 10px; }
+.gantt-panel.is-narrow .gantt-toolbar { gap: 4px; }
+.gantt-panel.is-narrow .gantt-btn,
+.gantt-panel.is-narrow .gantt-seg-btn,
+.gantt-panel.is-narrow .gantt-chip,
+.gantt-panel.is-narrow .gantt-pop-del,
+.gantt-panel.is-narrow .gantt-pop-edit {
+  padding-top: 5px; padding-bottom: 5px; font-size: 0.9em;
+}
+.gantt-panel.is-narrow .gantt-row { min-height: 38px; }
+.gantt-panel.is-narrow .gantt-lane { min-height: 38px; }
+.gantt-panel.is-narrow .gantt-bar { top: 11px; }
+.gantt-panel.is-narrow .gantt-imp-key { font-size: 0.9em; }
+.gantt-panel.is-narrow .gantt-input { font-size: 16px; padding: 6px 8px; }  /* 防 iOS 聚焦缩放 */
+.gantt-panel.is-narrow .gantt-form input[type="checkbox"] { width: 18px; height: 18px; }
+.gantt-panel.is-narrow .gantt-popover { font-size: 0.9em; }
+
 /* 透亮色板：半透明底色 + 主题文字，亮暗主题都清晰 */
 .cal-c-sky      { background: color-mix(in srgb, #38bdf8 24%, transparent); }
 .cal-c-sage     { background: color-mix(in srgb, #34d399 24%, transparent); }

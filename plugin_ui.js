@@ -242,8 +242,8 @@ function renderGantt(state, expanded) {
   const range = spanOf(state);
   const totalDays = Math.max(1, diffDays(range.start, range.end));
   const trackW = Math.ceil(totalDays * range.pxPerDay);
-  // 标题放左侧固定列，需要比日历名更宽。
-  const labelW = expanded ? 168 : 128;
+  // 标题放左侧固定列；手机上收窄，给时间轴多留空间。
+  const labelW = state.narrow ? 104 : (expanded ? 168 : 128);
   const rows = rowsOf(state);
 
   // 工具条：视图切换 + 缩放 + 新建 + 刷新 + 计数
@@ -620,7 +620,9 @@ function renderPopover(ev, state, close) {
 
 function mount(host, context) {
   const compact = context.panel.size === "compact";
+  const isNarrow = () => compact || (typeof window !== "undefined" && window.innerWidth < 600);
   const state = {
+    narrow: isNarrow(),
     data: mem,
     cats: new Map(),
     hidden: readHidden(),
@@ -681,7 +683,8 @@ function mount(host, context) {
   }
 
   function draw() {
-    const root = h("div", "gantt-panel");
+    state.narrow = isNarrow();
+    const root = h("div", `gantt-panel${state.narrow ? " is-narrow" : ""}`);
     if (!state.data) {
       root.append(h("div", "gantt-empty", "正在读取日程…"));
       host.replaceChildren(root);
@@ -699,10 +702,12 @@ function mount(host, context) {
   }
   state.draw = draw;
 
+  const onResize = () => { if (isNarrow() !== state.narrow) state.draw(); };
+  if (typeof window !== "undefined") window.addEventListener("resize", onResize);
   const stops = [context.onInvalidate(draw), context.onShown(() => load(false))];
   draw();
   load(false);
-  return () => { for (const s of stops) s(); host.replaceChildren(); };
+  return () => { for (const s of stops) s(); if (typeof window !== "undefined") window.removeEventListener("resize", onResize); host.replaceChildren(); };
 }
 
 const panel = {
