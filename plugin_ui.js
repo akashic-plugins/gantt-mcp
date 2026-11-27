@@ -459,6 +459,7 @@ function renderForm(state, editEv) {
   const calSel = document.createElement("select");
   calSel.className = "gantt-input";
   for (const c of state.data?.calendars ?? []) {
+    if (String(c.id).endsWith("@builtin")) continue;  // 内置节假日日历不可写入
     const o = document.createElement("option");
     o.value = c.id; o.textContent = c.name;
     if (editing ? c.id === editEv.calendar_id : c.primary) o.selected = true;

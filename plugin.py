@@ -37,6 +37,20 @@ WINDOW_PAD_DAYS = 14       # 按需扩展时往外多留的缓冲
 SNAPSHOT_TTL = 30          # 秒，窗口够用时的缓存有效期
 MAX_PAGES_PER_CAL = 20     # 翻页硬上限，防 API 异常时无限循环
 
+# 2027 年中国大陆法定节假日放假安排（国务院办公厅 2026-11-05 发布，国办发明电〔2026〕10号）
+# 只列"放假"日期，不含调休上班日。元组 = (名称, 起始, 结束含当天)。
+CN_HOLIDAYS_2027 = (
+    ("元旦·2027",   "2027-01-01", "2027-01-03"),  # 3 天
+    ("春节·2027",   "2027-02-05", "2027-02-13"),  # 9 天（除夕→初八）
+    ("清明节·2027", "2027-04-03", "2027-04-05"),  # 3 天
+    ("劳动节·2027", "2027-05-01", "2027-05-05"),  # 5 天
+    ("端午节·2027", "2027-06-09", "2027-06-09"),  # 1 天
+    ("中秋节·2027", "2027-09-15", "2027-09-15"),  # 1 天
+    ("国庆节·2027", "2027-10-01", "2027-10-07"),  # 7 天
+)
+CN_HOLIDAY_CAL_ID = "cn-holiday@builtin"
+CN_HOLIDAY_CAL_NAME = "中国节假日"
+
 
 # ---- token 与 Google API -------------------------------------------------
 
@@ -199,6 +213,35 @@ def _normalize(raw: Mapping[str, object], *, cal_id: str, cal_name: str,
     }
 
 
+def _builtin_holidays(start: date, end: date, tz) -> list[dict[str, object]]:
+    """把内置中国节假日转成与 _normalize 同形状的事件，只保留落在窗口内的。"""
+    out: list[dict[str, object]] = []
+    for name, s_raw, e_raw in CN_HOLIDAYS_2027:
+        sd = date.fromisoformat(s_raw)
+        ed_exclusive = date.fromisoformat(e_raw) + timedelta(days=1)  # Google 全天 end 是 exclusive
+        if ed_exclusive <= start or sd >= end:
+            continue  # 与窗口 [start, end) 无交集
+        s_inst = datetime(sd.year, sd.month, sd.day, tzinfo=tz)
+        e_inst = datetime(ed_exclusive.year, ed_exclusive.month, ed_exclusive.day, tzinfo=tz)
+        out.append({
+            "id": f"{CN_HOLIDAY_CAL_ID}:{name}",
+            "calendar_id": CN_HOLIDAY_CAL_ID,
+            "calendar_name": CN_HOLIDAY_CAL_NAME,
+            "color": "orange",
+            "summary": name,
+            "location": "",
+            "description": "国务院办公厅公布的 2027 年放假安排（仅放假日期，不含调休上班日）",
+            "html_link": "https://www.gov.cn/zhengce/content/202611/content_7085101.htm",
+            "all_day": True,
+            "start": sd.isoformat(),
+            "end": ed_exclusive.isoformat(),
+            "start_ts": s_inst.timestamp(),
+            "end_ts": e_inst.timestamp(),
+            "explicit_category": "",
+        })
+    return out
+
+
 # ---- 快照（带短时缓存） --------------------------------------------------
 
 class GanttSource:
@@ -302,6 +345,14 @@ class GanttSource:
                 page_token = str(payload.get("nextPageToken") or "") or None
                 if not page_token:
                     break
+        # 注入内置中国节假日（虚拟日历，按窗口过滤；不动用户 Google 数据）
+        events.extend(_builtin_holidays(start, end, tz))
+        calendars.append({
+            "id": CN_HOLIDAY_CAL_ID,
+            "name": CN_HOLIDAY_CAL_NAME,
+            "primary": False,
+            "color": "orange",
+        })
         events.sort(key=lambda e: (float(e["start_ts"]), str(e["summary"])))
         return {
             "ready": True,
