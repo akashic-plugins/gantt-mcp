@@ -116,6 +116,7 @@ const CAT_RULES = [
   { id: "prep", label: "复习", color: "sage", match: ["复习", "备考", "准备", "冲刺"] },
   { id: "tentative", label: "待核", color: "lavender", match: ["待核", "暂定", "tentative"] },
 ];
+const NO_CAT = { id: "none", label: "无分类", color: "slate" };
 function categoryOf(ev) {
   if (ev.explicit_category) {
     const hit = CAT_RULES.find((r) => r.id === ev.explicit_category.toLowerCase());
@@ -123,10 +124,8 @@ function categoryOf(ev) {
   }
   const text = `${ev.summary} ${ev.calendar_name}`.toLowerCase();
   const hit = CAT_RULES.find((r) => r.match.some((k) => text.includes(k)));
-  if (hit) return hit;
-  const idx = PALETTE.indexOf(ev.color);
-  const color = idx >= 0 ? ev.color : "sky";
-  return { id: color, label: ev.calendar_name || "日程", color };
+  // 没匹配到真实分类就是"无分类"，不要拿日历色冒充分类色——日历归属交给圆点。
+  return hit || NO_CAT;
 }
 // 日历归属色（圆点用），ev.color 是后端按日历算的 PALETTE 色，兜底 sky。
 function calColor(ev) { return PALETTE.indexOf(ev.color) >= 0 ? ev.color : "sky"; }
