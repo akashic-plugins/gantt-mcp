@@ -255,10 +255,18 @@ function renderGantt(state, expanded) {
     });
     views.append(b);
   }
+  // 缩放前记下左边缘对应的天数，重绘后按新比例还原，避免跳回今天。
+  const zoom = (delta) => {
+    const sc = state.scrollEl;
+    state.anchorDay = sc ? sc.scrollLeft / state.curPxPerDay : null;
+    state.scale = Math.min(2.4, Math.max(0.6, state.scale + delta));
+    writeScale(state.scale);
+    state.draw();
+  };
   bar.append(
     views,
-    btn("gantt-btn", "−", () => { state.scale = Math.max(0.6, state.scale - 0.2); writeScale(state.scale); state.draw(); }, { "data-tip": "缩小" }),
-    btn("gantt-btn", "+", () => { state.scale = Math.min(2.4, state.scale + 0.2); writeScale(state.scale); state.draw(); }, { "data-tip": "放大" }),
+    btn("gantt-btn", "−", () => zoom(-0.2), { "data-tip": "缩小" }),
+    btn("gantt-btn", "+", () => zoom(0.2), { "data-tip": "放大" }),
     btn("gantt-btn gantt-new", "＋ 新建日程", () => { state.editing = null; state.showForm = !state.showForm; state.draw(); }),
     btn("gantt-btn gantt-sort", state.sortMode === "manual" ? "排序·手动" : "排序·时间", () => {
       state.sortMode = state.sortMode === "manual" ? "time" : "manual";
@@ -301,6 +309,8 @@ function renderGantt(state, expanded) {
 
   // 横向滚动容器：刻度与所有行一起滚动，左侧日历名 sticky 固定。
   const scroll = h("div", "gantt-scroll");
+  state.scrollEl = scroll;
+  state.curPxPerDay = range.pxPerDay;
   const inner = h("div", "gantt-inner");
   inner.style.width = `${labelW + trackW}px`;
 
@@ -430,10 +440,15 @@ function renderGantt(state, expanded) {
   hthumb.addEventListener("pointercancel", endDrag);
   requestAnimationFrame(syncHbar);
 
-  // 画完滚到今天附近，避免只看到最早一端。
+  // 画完定位：缩放/重绘用记下的天数锚点还原位置；首次或切换才滚到今天。
   requestAnimationFrame(() => {
     if (!scroll.isConnected) return;
-    scroll.scrollLeft = Math.max(0, todayX - scroll.clientWidth / 3);
+    if (state.anchorDay != null) {
+      scroll.scrollLeft = Math.max(0, state.anchorDay * range.pxPerDay);
+      state.anchorDay = null;  // 一次性，别影响后续加载
+    } else {
+      scroll.scrollLeft = Math.max(0, todayX - scroll.clientWidth / 3);
+    }
     syncHbar();
   });
   return root;
@@ -614,6 +629,7 @@ function mount(host, context) {
     sortMode: readSort(),
     order: readOrder(),
     dragKey: null,
+    anchorDay: null,  // 缩放时记住的视口天数锚点
     showForm: false,
     editing: null,
     notice: null,
