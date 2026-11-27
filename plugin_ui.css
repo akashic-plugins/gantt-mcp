@@ -287,6 +287,12 @@
 .gantt-pop-del:hover { border-color: var(--ak-rule-focus); }
 .gantt-pop-del:disabled { opacity: 0.5; cursor: default; }
 
+/* 横条底色按重要程度，圆点按分类（cal-c-* 保持原样） */
+.gantt-bar.imp-high { background: color-mix(in srgb, #fb7185 34%, transparent); }  /* 高=红 */
+.gantt-bar.imp-mid  { background: color-mix(in srgb, #fbbf24 32%, transparent); }  /* 中=黄 */
+.gantt-bar.imp-low  { background: color-mix(in srgb, #94a3b8 26%, transparent); }  /* 低=蓝灰 */
+.gantt-imp-key { font-size: 0.68em; color: var(--ak-ink-muted); }
+
 /* 透亮色板：半透明底色 + 主题文字，亮暗主题都清晰 */
 .cal-c-sky      { background: color-mix(in srgb, #38bdf8 24%, transparent); }
 .cal-c-sage     { background: color-mix(in srgb, #34d399 24%, transparent); }

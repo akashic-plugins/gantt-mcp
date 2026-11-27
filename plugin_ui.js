@@ -115,6 +115,13 @@ function categoryOf(ev) {
   const color = idx >= 0 ? ev.color : "sky";
   return { id: color, label: ev.calendar_name || "日程", color };
 }
+// 重要程度：借分类映射（DDL/考试=高，复习=中，其余=低），供横条底色用。
+function priorityOf(cat) {
+  if (cat.id === "ddl" || cat.id === "exam") return "high";
+  if (cat.id === "prep") return "mid";
+  return "low";
+}
+const PRIORITY_LABEL = { high: "高", mid: "中", low: "低" };
 
 // 时间范围：覆盖所有事件 + 今天，按视图留白；返回每天的像素宽度。
 function spanOf(state) {
@@ -269,13 +276,15 @@ function renderGantt(state, expanded) {
   }
   for (const [id, c] of state.cats) {
     const on = !state.hidden.has(id);
-    legend.append(btn(`gantt-chip cal-c-${c.color}${on ? "" : " is-off"}`, `${c.label} ${counts.get(id) || 0}`, () => {
+    legend.append(btn(`gantt-chip cal-c-${c.color}${on ? "" : " is-off"}`,
+      `${c.label} ${counts.get(id) || 0} ·${PRIORITY_LABEL[priorityOf(c)]}`, () => {
       if (state.hidden.has(id)) state.hidden.delete(id); else state.hidden.add(id);
       writeHidden(state.hidden);
       state.draw();
     }));
   }
   root.append(legend);
+  root.append(h("div", "gantt-imp-key", "条底色：高=红 · 中=黄 · 低=蓝灰；圆点=分类"));
 
   // 横向滚动容器：刻度与所有行一起滚动，左侧日历名 sticky 固定。
   const scroll = h("div", "gantt-scroll");
@@ -342,7 +351,7 @@ function renderGantt(state, expanded) {
     const title = String(ev.summary ?? "");
     const minW = Math.min(240, Math.max(58, title.length * 10 + 18));
     const barW = Math.max(days * range.pxPerDay - 2, minW);
-    const barEl = h("div", `gantt-bar cal-c-${cat.color}${ev.all_day ? " is-allday" : ""}`);
+    const barEl = h("div", `gantt-bar imp-${priorityOf(cat)}${ev.all_day ? " is-allday" : ""}`);
     barEl.style.left = `${offset * range.pxPerDay}px`;
     barEl.style.width = `${barW}px`;
     barEl.title = `${ev.summary}\n${humanTime(ev)}${ev.location ? "\n" + ev.location : ""}`;
