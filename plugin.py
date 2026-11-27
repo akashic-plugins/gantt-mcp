@@ -213,14 +213,16 @@ def _normalize(raw: Mapping[str, object], *, cal_id: str, cal_name: str,
     }
 
 
-def _builtin_holidays(start: date, end: date, tz) -> list[dict[str, object]]:
-    """把内置中国节假日转成与 _normalize 同形状的事件，只保留落在窗口内的。"""
+def _builtin_holidays(tz) -> list[dict[str, object]]:
+    """把内置中国节假日转成与 _normalize 同形状的事件。
+
+    全量注入、不受拉取窗口裁剪：节假日只有几条，让它们撑开甘特图时间轴，
+    lazyFetching 检测到末端节日贴边才会把 Google 事件窗口扩到全年。
+    """
     out: list[dict[str, object]] = []
     for name, s_raw, e_raw in CN_HOLIDAYS_2027:
         sd = date.fromisoformat(s_raw)
         ed_exclusive = date.fromisoformat(e_raw) + timedelta(days=1)  # Google 全天 end 是 exclusive
-        if ed_exclusive <= start or sd >= end:
-            continue  # 与窗口 [start, end) 无交集
         s_inst = datetime(sd.year, sd.month, sd.day, tzinfo=tz)
         e_inst = datetime(ed_exclusive.year, ed_exclusive.month, ed_exclusive.day, tzinfo=tz)
         out.append({
@@ -345,8 +347,8 @@ class GanttSource:
                 page_token = str(payload.get("nextPageToken") or "") or None
                 if not page_token:
                     break
-        # 注入内置中国节假日（虚拟日历，按窗口过滤；不动用户 Google 数据）
-        events.extend(_builtin_holidays(start, end, tz))
+        # 注入内置中国节假日（虚拟日历，全量注入撑开时间轴；不动用户 Google 数据）
+        events.extend(_builtin_holidays(tz))
         calendars.append({
             "id": CN_HOLIDAY_CAL_ID,
             "name": CN_HOLIDAY_CAL_NAME,
