@@ -299,10 +299,15 @@
 }
 .gantt-pop-edit:hover { background: var(--ak-paper-raised); }
 
-/* 横条底色按重要程度，圆点按分类（cal-c-* 保持原样） */
-.gantt-bar.imp-high { background: color-mix(in srgb, #fb7185 34%, transparent); }  /* 高=红 */
-.gantt-bar.imp-mid  { background: color-mix(in srgb, #fbbf24 32%, transparent); }  /* 中=黄 */
-.gantt-bar.imp-low  { background: color-mix(in srgb, #94a3b8 26%, transparent); }  /* 低=蓝灰 */
+/* 圆点=日历归属(cal-c-*)，条底色=事件分类(cat-c-*)，两套独立 */
+.cat-c-sky      { background: color-mix(in srgb, #38bdf8 26%, transparent); }
+.cat-c-sage     { background: color-mix(in srgb, #34d399 26%, transparent); }
+.cat-c-lavender { background: color-mix(in srgb, #a78bfa 26%, transparent); }
+.cat-c-sand     { background: color-mix(in srgb, #fbbf24 28%, transparent); }
+.cat-c-rose     { background: color-mix(in srgb, #fb7185 26%, transparent); }
+.cat-c-slate    { background: color-mix(in srgb, #94a3b8 28%, transparent); }
+.cat-c-teal     { background: color-mix(in srgb, #2dd4bf 26%, transparent); }
+.cat-c-orange   { background: color-mix(in srgb, #fb923c 26%, transparent); }
 .gantt-imp-key { font-size: 0.68em; color: var(--ak-ink-muted); }
 
 .gantt-panel.is-narrow { padding: 6px 2px; gap: 6px; font-size: 0.95em; }
