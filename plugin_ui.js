@@ -379,6 +379,14 @@ function renderGantt(state, expanded) {
     hthumb.style.left = `${Math.max(0, Math.min(maxLeft, left))}px`;
   };
   scroll.addEventListener("scroll", syncHbar, { passive: true });
+  // overflow-x:hidden 后触控板横滑不再自动滚，这里接管 deltaX。
+  scroll.addEventListener("wheel", (e) => {
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;  // 纯竖向滚动放行
+    const max = scroll.scrollWidth - scroll.clientWidth;
+    if (max <= 0) return;
+    const next = Math.max(0, Math.min(max, scroll.scrollLeft + e.deltaX));
+    if (next !== scroll.scrollLeft) { scroll.scrollLeft = next; e.preventDefault(); }
+  }, { passive: false });
   let dragX = null, dragLeft = 0;
   hthumb.addEventListener("pointerdown", (e) => {
     dragX = e.clientX;

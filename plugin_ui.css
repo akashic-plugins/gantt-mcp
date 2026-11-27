@@ -78,21 +78,20 @@
 /* 单一横向滚动容器：刻度与所有行同步滚动，左侧日历名 sticky 固定。 */
 .gantt-scroll {
   max-height: 360px;
-  overflow-x: scroll;
+  /* 横向 hidden：原生横条彻底不出，滚动交给下方自绘条；JS 设 scrollLeft 仍有效 */
+  overflow-x: hidden;
   overflow-y: auto;
   border: 1px solid var(--ak-rule-subtle);
-  border-radius: 6px 6px 0 0;
+  border-radius: 6px;
 }
-/* 隐藏原生横条（宿主全局样式会盖掉 ::-webkit-scrollbar），改自绘 */
-.gantt-scroll::-webkit-scrollbar { height: 0; width: 0; }
+/* 自绘常驻横条 */
 .gantt-hscroll {
   position: relative;
   height: 12px;
-  margin: 0 1px 4px;
+  margin: 4px 1px 0;
   background: var(--ak-paper-quiet);
   border: 1px solid var(--ak-rule-subtle);
-  border-top: none;
-  border-radius: 0 0 6px 6px;
+  border-radius: 6px;
   display: none;
 }
 .gantt-hthumb {
