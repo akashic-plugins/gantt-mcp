@@ -251,6 +251,9 @@ class GanttSource:
         self._cache: dict[str, object] | None = None
         self._cached_at = 0.0
         self._inflight: asyncio.Task | None = None
+        # 历史已扩到的最宽窗口：扩窗只增不减，避免后续请求把之前拉到的远年日程甩掉。
+        self._window_start: date | None = None
+        self._window_end: date | None = None
 
     @staticmethod
     def _parse_day(value: object) -> date | None:
@@ -265,6 +268,16 @@ class GanttSource:
                        refresh: bool = False) -> dict[str, object]:
         need_start = self._parse_day(start)
         need_end = self._parse_day(end)
+        # 与历史最宽窗口取并集：本次没带旧边界时也不回缩，保住之前拉到的远年日程。
+        if self._window_start is not None:
+            need_start = min(need_start, self._window_start) if need_start else self._window_start
+        if self._window_end is not None:
+            need_end = max(need_end, self._window_end) if need_end else self._window_end
+        # 记录合并后的请求边界（不含 _fetch 的 PAD），供后续取并集；只增不减。
+        if need_start is not None:
+            self._window_start = min(need_start, self._window_start) if self._window_start else need_start
+        if need_end is not None:
+            self._window_end = max(need_end, self._window_end) if self._window_end else need_end
         now = time.monotonic()
         cached = self._cache
         covers = (
