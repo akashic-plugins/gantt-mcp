@@ -300,7 +300,7 @@ function renderGantt(state, expanded) {
     }));
   }
   root.append(legend);
-  root.append(h("div", "gantt-imp-key", "圆点=日历归属 · 条底色=分类"));
+  root.append(h("div", "gantt-legend-key", "圆点=日历归属 · 条底色=分类"));
 
   // 横向滚动容器：刻度与所有行一起滚动，左侧日历名 sticky 固定。
   const scroll = h("div", "gantt-scroll");

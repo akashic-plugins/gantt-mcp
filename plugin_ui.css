@@ -308,7 +308,7 @@
 .cat-c-slate    { background: color-mix(in srgb, #94a3b8 28%, transparent); }
 .cat-c-teal     { background: color-mix(in srgb, #2dd4bf 26%, transparent); }
 .cat-c-orange   { background: color-mix(in srgb, #fb923c 26%, transparent); }
-.gantt-imp-key { font-size: 0.68em; color: var(--ak-ink-muted); }
+.gantt-legend-key { font-size: 0.68em; color: var(--ak-ink-muted); }
 
 .gantt-panel.is-narrow { padding: 6px 2px; gap: 6px; font-size: 0.95em; }
 /* 手机上时间轴恢复原生触摸滑动；自绘条留作常驻位置指示 */
@@ -325,7 +325,7 @@
 .gantt-panel.is-narrow .gantt-row { min-height: 38px; }
 .gantt-panel.is-narrow .gantt-lane { min-height: 38px; }
 .gantt-panel.is-narrow .gantt-bar { top: 11px; }
-.gantt-panel.is-narrow .gantt-imp-key { font-size: 0.9em; }
+.gantt-panel.is-narrow .gantt-legend-key { font-size: 0.9em; }
 .gantt-panel.is-narrow .gantt-input { font-size: 16px; padding: 6px 8px; }  /* 防 iOS 聚焦缩放 */
 .gantt-panel.is-narrow .gantt-form input[type="checkbox"] { width: 18px; height: 18px; }
 .gantt-panel.is-narrow .gantt-popover { font-size: 0.9em; }
