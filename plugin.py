@@ -313,18 +313,11 @@ class GanttSource:
         }
 
 
-def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
-    """用 calendar 的令牌在指定日历新建日程；成功后让快照缓存失效。"""
+def _build_event_body(payload: Mapping[str, object]) -> dict[str, object]:
+    """把表单 payload 转成 Google Calendar 事件 body（新建/编辑共用）。"""
     summary = str(payload.get("summary") or "").strip()
     if not summary:
         raise PluginUiRpcInvalidRequest("日程标题不能为空")
-    cal_id = str(payload.get("calendar_id") or "").strip()
-    if not cal_id:
-        raise PluginUiRpcInvalidRequest("请选择一个日历")
-    known = {str(c["id"]) for c in (_source._cache or {}).get("calendars", [])}
-    if known and cal_id not in known:
-        raise PluginUiRpcInvalidRequest("所选日历不在列表中，请刷新后重试")
-
     all_day = bool(payload.get("all_day"))
     start_raw = str(payload.get("start") or "").strip()
     end_raw = str(payload.get("end") or "").strip()
@@ -361,10 +354,24 @@ def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, obje
     category = str(payload.get("category") or "").strip()
     if category and category != "none":
         body["extendedProperties"] = {"private": {"category": category}}
+    else:
+        # 编辑时选"无分类"要清掉旧的 category 标记。
+        body["extendedProperties"] = {"private": {"category": ""}}
     location = str(payload.get("location") or "").strip()
     if location:
         body["location"] = location
+    return body
 
+
+def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
+    """用 calendar 的令牌在指定日历新建日程；成功后让快照缓存失效。"""
+    cal_id = str(payload.get("calendar_id") or "").strip()
+    if not cal_id:
+        raise PluginUiRpcInvalidRequest("请选择一个日历")
+    known = {str(c["id"]) for c in (_source._cache or {}).get("calendars", [])}
+    if known and cal_id not in known:
+        raise PluginUiRpcInvalidRequest("所选日历不在列表中，请刷新后重试")
+    body = _build_event_body(payload)
     token = _access_token(ctx)
     created = _http_json(
         f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events",
@@ -373,7 +380,25 @@ def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, obje
         headers={"Authorization": f"Bearer {token}"},
     )
     _source._cache = None
-    return {"ok": True, "id": str(created.get("id") or ""), "summary": summary}
+    return {"ok": True, "id": str(created.get("id") or ""), "summary": str(body.get("summary") or "")}
+
+
+def _update_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
+    """编辑一条日程：PATCH 原事件，成功后让快照缓存失效。"""
+    cal_id = str(payload.get("calendar_id") or "").strip()
+    event_id = str(payload.get("event_id") or "").strip()
+    if not cal_id or not event_id:
+        raise PluginUiRpcInvalidRequest("编辑日程缺少日历或事件 ID")
+    body = _build_event_body(payload)
+    token = _access_token(ctx)
+    url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events/{quote(event_id, safe='')}"
+    updated = _http_json(
+        url, method="PATCH",
+        body=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    _source._cache = None
+    return {"ok": True, "id": str(updated.get("id") or event_id), "summary": str(body.get("summary") or "")}
 
 
 def _delete_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
@@ -415,6 +440,8 @@ async def apply(ctx: Context) -> None:
             )
         if method == "create":
             return await asyncio.to_thread(_create_event, ctx, payload)
+        if method == "update":
+            return await asyncio.to_thread(_update_event, ctx, payload)
         if method == "delete":
             return await asyncio.to_thread(_delete_event, ctx, payload)
         if method == "summary":

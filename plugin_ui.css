@@ -286,6 +286,18 @@
 }
 .gantt-pop-del:hover { border-color: var(--ak-rule-focus); }
 .gantt-pop-del:disabled { opacity: 0.5; cursor: default; }
+.gantt-pop-edit {
+  align-self: flex-start;
+  border: 1px solid var(--ak-rule-focus);
+  background: var(--ak-paper-sheet);
+  color: var(--ak-rule-focus);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 0.78em;
+  cursor: pointer;
+}
+.gantt-pop-edit:hover { background: var(--ak-paper-raised); }
 
 /* 横条底色按重要程度，圆点按分类（cal-c-* 保持原样） */
 .gantt-bar.imp-high { background: color-mix(in srgb, #fb7185 34%, transparent); }  /* 高=红 */

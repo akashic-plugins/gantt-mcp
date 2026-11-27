@@ -95,6 +95,19 @@ function readOrder() {
 }
 function writeOrder(v) { try { localStorage.setItem(ORDER_KEY, JSON.stringify(v)); } catch {} }
 function evKey(ev) { return `${ev.calendar_id}\u0000${ev.id}`; }  // 日历 id + 事件 id，避免跨日历撞 id
+// 单击=看详情（延迟一点，等双击判定），双击=进入编辑。
+function bindOpen(el, ev, state) {
+  let timer = null;
+  el.addEventListener("click", () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; state.actions.select(ev); }, 220);
+  });
+  el.addEventListener("dblclick", (e) => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    e.preventDefault();
+    state.actions.edit(ev);
+  });
+}
 
 // 分类推断：优先显式标记，再按日历名/标题关键词，与 calendar 的 categories 风格一致。
 const CAT_RULES = [
@@ -246,7 +259,7 @@ function renderGantt(state, expanded) {
     views,
     btn("gantt-btn", "−", () => { state.scale = Math.max(0.6, state.scale - 0.2); writeScale(state.scale); state.draw(); }, { "data-tip": "缩小" }),
     btn("gantt-btn", "+", () => { state.scale = Math.min(2.4, state.scale + 0.2); writeScale(state.scale); state.draw(); }, { "data-tip": "放大" }),
-    btn("gantt-btn gantt-new", "＋ 新建日程", () => { state.showForm = !state.showForm; state.draw(); }),
+    btn("gantt-btn gantt-new", "＋ 新建日程", () => { state.editing = null; state.showForm = !state.showForm; state.draw(); }),
     btn("gantt-btn gantt-sort", state.sortMode === "manual" ? "排序·手动" : "排序·时间", () => {
       state.sortMode = state.sortMode === "manual" ? "time" : "manual";
       writeSort(state.sortMode);
@@ -262,8 +275,8 @@ function renderGantt(state, expanded) {
   );
   root.append(bar);
 
-  // 新建日程表单
-  if (state.showForm) root.append(renderForm(state));
+  // 新建日程表单 / 编辑表单（双击事件触发）
+  if (state.showForm) root.append(renderForm(state, state.editing));
   if (state.notice) root.append(h("div", `gantt-notice${state.notice.bad ? " is-bad" : ""}`, state.notice.text));
 
   // 图例（可点击过滤）
@@ -312,7 +325,7 @@ function renderGantt(state, expanded) {
     label.title = `${ev.summary}\n${ev.calendar_name}`;
     // 点文字在下方展示详情（和时间条点击一致）
     name.classList.add("is-clickable");
-    name.addEventListener("click", () => state.actions.select(ev));
+    bindOpen(name, ev, state);
     if (state.sortMode === "manual") {
       // 只有圆点是拖拽手柄，点文字不会触发拖拽。
       dot.classList.add("is-handle");
@@ -356,7 +369,7 @@ function renderGantt(state, expanded) {
     barEl.style.width = `${barW}px`;
     barEl.title = `${ev.summary}\n${humanTime(ev)}${ev.location ? "\n" + ev.location : ""}`;
     barEl.textContent = title;  // 条内直接显示标题
-    barEl.addEventListener("click", () => state.actions.select(ev));
+    bindOpen(barEl, ev, state);
     lane.append(barEl);
     if (todayX >= 0 && todayX <= trackW) {
       const marker = h("div", "gantt-today");
@@ -426,37 +439,58 @@ function renderGantt(state, expanded) {
   return root;
 }
 
-function renderForm(state) {
+function renderForm(state, editEv) {
+  const editing = !!editEv;
   const form = h("form", "gantt-form");
   const title = document.createElement("input");
   title.type = "text"; title.className = "gantt-input"; title.placeholder = "日程标题";
   title.required = true; title.maxLength = 200;
+  if (editing) title.value = String(editEv.summary || "");
 
   const calSel = document.createElement("select");
   calSel.className = "gantt-input";
   for (const c of state.data?.calendars ?? []) {
     const o = document.createElement("option");
     o.value = c.id; o.textContent = c.name;
-    if (c.primary) o.selected = true;
+    if (editing ? c.id === editEv.calendar_id : c.primary) o.selected = true;
     calSel.append(o);
   }
+  // 日程不能跨日历搬，编辑时锁定日历选择
+  if (editing) calSel.disabled = true;
 
+  // 从事件派生表单初值：全天读日期（end 是 exclusive 减一天），定时用北京时间字段。
+  let initStart = isoDay(bjToday()), initEnd = initStart, initTS = "09:00", initTE = "10:00";
+  if (editing) {
+    if (editEv.all_day) {
+      initStart = dayKey(editEv.start);
+      initEnd = isoDay(addDays(dateOf(editEv.end), -1));
+    } else {
+      const s = bjFields(editEv.start_ts), e = bjFields(editEv.end_ts);
+      if (s) { initStart = `${s.y}-${pad2(s.mo + 1)}-${pad2(s.d)}`; initTS = `${pad2(s.h)}:${pad2(s.mi)}`; }
+      if (e) { initEnd = `${e.y}-${pad2(e.mo + 1)}-${pad2(e.d)}`; initTE = `${pad2(e.h)}:${pad2(e.mi)}`; }
+    }
+  }
   const startDate = document.createElement("input");
-  startDate.type = "date"; startDate.className = "gantt-input"; startDate.value = isoDay(bjToday());
+  startDate.type = "date"; startDate.className = "gantt-input"; startDate.value = initStart;
   const allDay = document.createElement("input");
   allDay.type = "checkbox";
+  if (editing) allDay.checked = !!editEv.all_day;
   const timeStart = document.createElement("input");
-  timeStart.type = "time"; timeStart.className = "gantt-input"; timeStart.value = "09:00";
+  timeStart.type = "time"; timeStart.className = "gantt-input"; timeStart.value = initTS;
   const timeEnd = document.createElement("input");
-  timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.value = "10:00";
+  timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.value = initTE;
   const endDate = document.createElement("input");
-  endDate.type = "date"; endDate.className = "gantt-input"; endDate.value = isoDay(bjToday());
+  endDate.type = "date"; endDate.className = "gantt-input"; endDate.value = initEnd;
 
   const catSel = document.createElement("select");
   catSel.className = "gantt-input";
   const noneOpt = document.createElement("option"); noneOpt.value = "none"; noneOpt.textContent = "无分类";
   catSel.append(noneOpt);
   for (const r of CAT_RULES) { const o = document.createElement("option"); o.value = r.id; o.textContent = r.label; catSel.append(o); }
+  if (editing) {
+    const cur = categoryOf(editEv);
+    catSel.value = CAT_RULES.some((r) => r.id === cur.id) ? cur.id : "none";
+  }
 
   const startRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始日"), startDate]);
   const timeRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始"), timeStart, h("label", "gantt-fl", "结束"), timeEnd]);
@@ -481,8 +515,8 @@ function renderForm(state) {
     endRow,
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "分类"), catSel]),
     h("div", "gantt-form-actions", null, [
-      btn("gantt-btn", "取消", () => { state.showForm = false; state.notice = null; state.draw(); }),
-      btn("gantt-btn gantt-submit", "添加", () => submit()),
+      btn("gantt-btn", "取消", () => { state.showForm = false; state.editing = null; state.notice = null; state.draw(); }),
+      btn("gantt-btn gantt-submit", editing ? "保存修改" : "添加", () => submit()),
     ]),
   );
 
@@ -498,16 +532,23 @@ function renderForm(state) {
       end: (endDate.value || startDate.value) + (allDay.checked ? "" : `T${timeEnd.value}`),
     };
     const submitBtn = form.querySelector(".gantt-submit");
-    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "添加中…"; }
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = editing ? "保存中…" : "添加中…"; }
     try {
-      const res = await state.actions.create(payload);
+      if (editing) {
+        await state.actions.update({ ...payload, event_id: editEv.id });
+      } else {
+        await state.actions.create(payload);
+      }
+      const targetStart = editing ? editEv.start : startDate.value;
+      const targetEnd = editing ? editEv.end : (endDate.value || startDate.value);
       state.showForm = false;
-      state.notice = { text: `已添加「${summary}」`, bad: false };
-      // 新日程可能在窗口外，带着它的日期刷新以触发扩窗。
-      state.actions.refresh({ start: startDate.value, end: endDate.value || startDate.value });
+      state.editing = null;
+      state.notice = { text: editing ? `已修改「${summary}」` : `已添加「${summary}」`, bad: false };
+      // 日程可能在窗口外，带着它的日期刷新以触发扩窗。
+      state.actions.refresh({ start: String(targetStart).slice(0, 10), end: String(targetEnd).slice(0, 10) });
     } catch (err) {
-      state.notice = { text: `添加失败：${String(err?.message || err)}`, bad: true };
-      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "添加"; }
+      state.notice = { text: `${editing ? "修改" : "添加"}失败：${String(err?.message || err)}`, bad: true };
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = editing ? "保存修改" : "添加"; }
       state.draw();
     }
   }
@@ -557,6 +598,7 @@ function renderPopover(ev, state, close) {
       state.draw();
     }
   });
+  box.append(btn("gantt-pop-edit", "编辑日程", () => state.actions.edit(ev)));
   box.append(delBtn);
   return box;
 }
@@ -573,6 +615,7 @@ function mount(host, context) {
     order: readOrder(),
     dragKey: null,
     showForm: false,
+    editing: null,
     notice: null,
     selected: null,
     seenWindows: new Set(),  // lazyFetching 防循环：已请求过的窗口不再请求
@@ -591,7 +634,9 @@ function mount(host, context) {
         state.draw();
       },
       select: (ev) => { state.selected = ev; state.draw(); },
+      edit: (ev) => { state.editing = ev; state.selected = null; state.showForm = true; state.notice = null; state.draw(); },
       create: (payload) => context.query("create", payload, { cache: "none" }),
+      update: (payload) => context.query("update", payload, { cache: "none" }),
       delete: (payload) => context.query("delete", payload, { cache: "none" }),
     },
   };
