@@ -1,0 +1,489 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PLUGIN_UI_PATH = path.resolve(__dirname, "..", "plugin_ui.js");
+
+class FakeClassList {
+  constructor(node) { this.node = node; }
+  _parts() { return new Set((this.node.className || "").split(/\s+/).filter(Boolean)); }
+  _save(s) { this.node.className = [...s].join(" "); }
+  add(...tokens) { const s = this._parts(); for (const t of tokens) if (t) s.add(t); this._save(s); }
+  remove(...tokens) { const s = this._parts(); for (const t of tokens) s.delete(t); this._save(s); }
+  contains(t) { return this._parts().has(t); }
+}
+
+class FakeElement {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.classList = new FakeClassList(this);
+    this.style = {};
+    this.attrs = new Map();
+    this.children = [];
+    this.parentNode = null;
+    this.listeners = new Map();
+    this._text = "";
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+    this.type = "";
+    this.title = "";
+    this.clientWidth = 600;
+    this.scrollWidth = 1800;
+    this.scrollLeft = 0;
+    this.scrollTop = 0;
+    this.offsetWidth = 100;
+  }
+  get textContent() {
+    if (this.children.length === 0) return this._text;
+    return this._text + this.children.map((c) => c.textContent ?? "").join("");
+  }
+  set textContent(v) { this._text = v == null ? "" : String(v); this.children = []; }
+  get childElementCount() { return this.children.length; }
+  get isConnected() {
+    let p = this;
+    while (p.parentNode) p = p.parentNode;
+    return !!p._isRootHost;
+  }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (!n) continue;
+      if (typeof n === "string") this._text += n;
+      else { n.parentNode = this; this.children.push(n); }
+    }
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this._text = "";
+    this.append(...nodes);
+  }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  getAttribute(k) { return this.attrs.get(k) ?? null; }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  removeEventListener(type, fn) {
+    const arr = this.listeners.get(type);
+    if (arr) this.listeners.set(type, arr.filter((f) => f !== fn));
+  }
+  dispatchEvent(ev) {
+    for (const fn of this.listeners.get(ev.type) ?? []) fn(ev);
+  }
+  click() { this.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} }); }
+  focus() {}
+  setPointerCapture() {}
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const wantClass = sel.startsWith(".") ? sel.slice(1) : null;
+    const wantTag = !wantClass ? sel.toUpperCase() : null;
+    const walk = (n) => {
+      for (const c of n.children) {
+        if (wantClass && c.classList?.contains(wantClass)) out.push(c);
+        else if (wantTag && c.tagName === wantTag) out.push(c);
+        walk(c);
+      }
+    };
+    walk(this);
+    return out;
+  }
+}
+
+function installFakeDom() {
+  const storage = new Map();
+  globalThis.document = {
+    createElement: (tag) => new FakeElement(tag),
+    activeElement: null,
+  };
+  globalThis.window = {
+    innerWidth: 1200,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.localStorage = {
+    getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => storage.set(k, String(v)),
+  };
+  globalThis.requestAnimationFrame = (cb) => { cb(); return 0; };
+}
+
+function flushMicrotasks() {
+  return new Promise((r) => setTimeout(r, 15));
+}
+
+async function loadFreshUi() {
+  installFakeDom();
+  const url = `${pathToFileURL(PLUGIN_UI_PATH).href}?t=${Date.now()}-${Math.random()}`;
+  return (await import(url)).default;
+}
+
+function makeHarness(queryImpl, { size = "expanded" } = {}) {
+  let curSize = size;
+  const invalidators = new Set();
+  const host = new FakeElement("div");
+  host._isRootHost = true;
+  const context = {
+    panel: { size: () => curSize },
+    onInvalidate(cb) { invalidators.add(cb); return () => invalidators.delete(cb); },
+    onShown() { return () => {}; },
+    query: queryImpl,
+  };
+  return {
+    host,
+    context,
+    setSize(next) {
+      curSize = next;
+      for (const cb of invalidators) cb();
+    },
+  };
+}
+
+test("panel.size() dynamically toggles compact/expanded without blowing up", async () => {
+  const ui = await loadFreshUi();
+  const panelDef = ui.slots["sidebar.panels"];
+  const calls = [];
+  const h = makeHarness(async (method, payload) => {
+    calls.push({ method, payload });
+    return {
+      ready: true,
+      window_start: "2026-01-01",
+      window_end: "2027-06-01",
+      calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+      events: [],
+    };
+  }, { size: "compact" });
+
+  const cleanup = panelDef.mount(h.host, h.context);
+  await flushMicrotasks();
+
+  assert.ok(h.host.querySelector(".gantt-panel").classList.contains("is-narrow"));
+  h.setSize("expanded");
+  assert.ok(!h.host.querySelector(".gantt-panel").classList.contains("is-narrow"));
+  cleanup();
+});
+
+test("jumping to 2030 fetches only 2030 window, keeps scroll in 2030 when selecting event, and ignores stale slow responses", async () => {
+  const ui = await loadFreshUi();
+  const panelDef = ui.slots["sidebar.panels"];
+  const queries = [];
+  let resolveSlow2028 = null;
+
+  const h = makeHarness((method, payload) => {
+    queries.push({ method, payload });
+    if (payload.start?.startsWith("2028")) {
+      return new Promise((resolve) => { resolveSlow2028 = resolve; });
+    }
+    if (payload.start?.startsWith("2030")) {
+      return Promise.resolve({
+        ready: true,
+        window_start: "2030-03-11",
+        window_end: "2030-09-30",
+        calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+        events: [{
+          id: "ev-2030",
+          calendar_id: "primary",
+          calendar_name: "主日历",
+          color: "sky",
+          summary: "2030 毕业答辩",
+          location: "主楼",
+          description: "",
+          html_link: "",
+          all_day: true,
+          start: "2030-05-15",
+          end: "2030-05-16",
+          start_ts: Date.UTC(2030, 4, 15) / 1000 - 8 * 3600,
+          end_ts: Date.UTC(2030, 4, 16) / 1000 - 8 * 3600,
+          explicit_category: "",
+        }],
+      });
+    }
+    return Promise.resolve({
+      ready: true,
+      window_start: "2026-10-01",
+      window_end: "2027-04-30",
+      calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+      events: [{
+        id: "ev-2026",
+        calendar_id: "primary",
+        calendar_name: "主日历",
+        color: "sky",
+        summary: "2026 周会",
+        location: "",
+        description: "",
+        html_link: "",
+        all_day: true,
+        start: "2026-11-28",
+        end: "2026-11-29",
+        start_ts: Date.UTC(2026, 10, 28) / 1000 - 8 * 3600,
+        end_ts: Date.UTC(2026, 10, 29) / 1000 - 8 * 3600,
+        explicit_category: "",
+      }],
+    });
+  });
+
+  const cleanup = panelDef.mount(h.host, h.context);
+  await flushMicrotasks();
+
+  // 先跳到 2028（慢请求），立刻再跳到 2030（快请求）
+  const dateInput = h.host.querySelector(".gantt-date-jump");
+  dateInput.value = "2028-05-01";
+  dateInput.dispatchEvent({ type: "change" });
+  const dateInput2 = h.host.querySelector(".gantt-date-jump");
+  dateInput2.value = "2030-05-15";
+  dateInput2.dispatchEvent({ type: "change" });
+  await flushMicrotasks();
+
+  // 慢请求 2028 迟到返回，不应覆盖 2030 视图
+  assert.ok(resolveSlow2028);
+  resolveSlow2028({
+    ready: true,
+    window_start: "2028-03-01",
+    window_end: "2028-09-01",
+    calendars: [],
+    events: [{
+      id: "ev-2028",
+      calendar_id: "primary",
+      calendar_name: "主日历",
+      color: "sky",
+      summary: "2028 旧数据",
+      all_day: true,
+      start: "2028-05-01",
+      end: "2028-05-02",
+      start_ts: Date.UTC(2028, 4, 1) / 1000,
+      end_ts: Date.UTC(2028, 4, 2) / 1000,
+    }],
+  });
+  await flushMicrotasks();
+
+  const rowNames = h.host.querySelectorAll(".gantt-row-name").map((n) => n.textContent);
+  assert.deepEqual(rowNames, ["2030 毕业答辩"]);
+
+  // 验证 2030 事件点击弹窗后仍停留在 2030（不跳回今天），且点击 刷新 仍拉 2030 窗口
+  const bar = h.host.querySelector(".gantt-bar");
+  const scrollBefore = h.host.querySelector(".gantt-scroll").scrollLeft;
+  bar.click();
+  await new Promise((r) => setTimeout(r, 220));
+  assert.ok(h.host.querySelector(".gantt-popover"));
+  assert.equal(h.host.querySelector(".gantt-date-jump").value, "2030-05-15");
+  assert.equal(h.host.querySelector(".gantt-scroll").scrollLeft, scrollBefore);
+
+  const refreshBtn = h.host.querySelectorAll(".gantt-btn").find((b) => b.textContent === "刷新");
+  refreshBtn.click();
+  await flushMicrotasks();
+  const lastQuery = queries.at(-1);
+  assert.equal(lastQuery.method, "refresh");
+  assert.ok(lastQuery.payload.start.startsWith("2030-"));
+  cleanup();
+});
+
+test("cross-year spanning event is clamped to viewport and timed multi-day event uses accurate width", async () => {
+  const ui = await loadFreshUi();
+  const panelDef = ui.slots["sidebar.panels"];
+  const h = makeHarness(async () => ({
+    ready: true,
+    window_start: "2026-09-01",
+    window_end: "2027-06-01",
+    calendars: [
+      { id: "primary", name: "主日历", primary: true, color: "sky" },
+      { id: "cn-holiday@builtin", name: "中国节假日", primary: false, color: "orange" },
+    ],
+    events: [
+      {
+        id: "span-2030",
+        calendar_id: "primary",
+        calendar_name: "主日历",
+        color: "sky",
+        summary: "跨年长期项目",
+        all_day: true,
+        start: "2026-09-01",
+        end: "2030-05-02",
+        start_ts: Date.UTC(2026, 8, 1) / 1000,
+        end_ts: Date.UTC(2030, 4, 2) / 1000,
+      },
+      {
+        id: "timed-2day",
+        calendar_id: "primary",
+        calendar_name: "主日历",
+        color: "sky",
+        summary: "两日研讨会",
+        all_day: false,
+        start: "2026-11-28T09:00:00+08:00",
+        end: "2026-11-29T17:00:00+08:00",
+        start_ts: (Date.UTC(2026, 10, 28, 9, 0) - 8 * 3600 * 1000) / 1000,
+        end_ts: (Date.UTC(2026, 10, 29, 17, 0) - 8 * 3600 * 1000) / 1000,
+      },
+      {
+        id: "cn-holiday@builtin:元旦·2027",
+        calendar_id: "cn-holiday@builtin",
+        calendar_name: "中国节假日",
+        color: "orange",
+        summary: "元旦·2027",
+        all_day: true,
+        start: "2027-01-01",
+        end: "2027-01-04",
+        start_ts: (Date.UTC(2027, 0, 1) - 8 * 3600 * 1000) / 1000,
+        end_ts: (Date.UTC(2027, 0, 4) - 8 * 3600 * 1000) / 1000,
+      },
+    ],
+  }));
+
+  const cleanup = panelDef.mount(h.host, h.context);
+  await flushMicrotasks();
+
+  // 默认就是 2026-11 附近，跳转确定锚点到 2026-11-28
+  const dateInput = h.host.querySelector(".gantt-date-jump");
+  dateInput.value = "2026-11-28";
+  dateInput.dispatchEvent({ type: "change" });
+  await flushMicrotasks();
+
+  const bars = h.host.querySelectorAll(".gantt-bar");
+  const trackW = parseFloat(h.host.querySelector(".gantt-lane").style.width);
+  const spanBar = bars.find((b) => b.title.includes("跨年长期项目"));
+  assert.ok(spanBar.classList.contains("is-clipped-left"));
+  assert.ok(spanBar.classList.contains("is-clipped-right"));
+  assert.equal(parseFloat(spanBar.style.left), 0);
+  assert.ok(parseFloat(spanBar.style.width) <= trackW);
+
+  const twoDayBar = bars.find((b) => b.title.includes("两日研讨会"));
+  // 周视图每天 13px，两天 = 2 * 13 - 2 = 24px
+  assert.equal(parseFloat(twoDayBar.style.width), 24);
+
+  // 内置节假日弹窗不允许编辑/删除
+  const holBar = bars.find((b) => b.title.includes("元旦·2027"));
+  holBar.click();
+  await new Promise((r) => setTimeout(r, 220));
+  assert.ok(h.host.querySelector(".gantt-popover"));
+  assert.equal(h.host.querySelector(".gantt-pop-edit"), null);
+  assert.equal(h.host.querySelector(".gantt-pop-del"), null);
+  cleanup();
+});
+
+test("editing event to move it to 2030 refreshes and jumps viewport to 2030", async () => {
+  const ui = await loadFreshUi();
+  const panelDef = ui.slots["sidebar.panels"];
+  const calls = [];
+  const h = makeHarness(async (method, payload) => {
+    calls.push({ method, payload });
+    if (method === "update") return { ok: true, id: payload.event_id, summary: payload.summary };
+    if (payload.start?.startsWith("2030")) {
+      return {
+        ready: true,
+        window_start: "2030-07-01",
+        window_end: "2030-12-31",
+        calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+        events: [{
+          id: "ev-1",
+          calendar_id: "primary",
+          calendar_name: "主日历",
+          color: "sky",
+          summary: "延期至 2030",
+          location: "会议室",
+          all_day: true,
+          start: "2030-09-10",
+          end: "2030-09-11",
+          start_ts: Date.UTC(2030, 8, 10) / 1000,
+          end_ts: Date.UTC(2030, 8, 11) / 1000,
+        }],
+      };
+    }
+    return {
+      ready: true,
+      window_start: "2026-10-01",
+      window_end: "2027-05-01",
+      calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+      events: [{
+        id: "ev-1",
+        calendar_id: "primary",
+        calendar_name: "主日历",
+        color: "sky",
+        summary: "近期任务",
+        location: "会议室",
+        all_day: true,
+        start: "2026-12-01",
+        end: "2026-12-02",
+        start_ts: Date.UTC(2026, 11, 1) / 1000,
+        end_ts: Date.UTC(2026, 11, 2) / 1000,
+      }],
+    };
+  });
+
+  const cleanup = panelDef.mount(h.host, h.context);
+  await flushMicrotasks();
+
+  // 打开详情 → 点击编辑 → 改到 2030-09-10 → 保存
+  h.host.querySelector(".gantt-bar").click();
+  await new Promise((r) => setTimeout(r, 220));
+  h.host.querySelector(".gantt-pop-edit").click();
+
+  const form = h.host.querySelector(".gantt-form");
+  assert.ok(form);
+  const dateInputs = form.querySelectorAll("input").filter((i) => i.type === "date");
+  dateInputs[0].value = "2030-09-10";
+  dateInputs[1].value = "2030-09-10";
+  form.querySelector(".gantt-submit").click();
+  await flushMicrotasks();
+
+  const updateCall = calls.find((c) => c.method === "update");
+  assert.equal(updateCall.payload.start, "2030-09-10");
+  assert.equal(updateCall.payload.location, "会议室");
+  const refreshCall = calls.at(-1);
+  assert.equal(refreshCall.method, "refresh");
+  assert.ok(refreshCall.payload.start.startsWith("2030-"));
+  assert.equal(h.host.querySelector(".gantt-date-jump").value, "2030-09-10");
+  assert.deepEqual(h.host.querySelectorAll(".gantt-row-name").map((n) => n.textContent), ["延期至 2030"]);
+
+  // 点“今天”应回到当前日期范围
+  h.host.querySelector(".gantt-nav-today").click();
+  await flushMicrotasks();
+  assert.notEqual(h.host.querySelector(".gantt-date-jump").value, "2030-09-10");
+  cleanup();
+});
+
+test("edge horizontal scroll slides viewport and triggers load for new dates", async () => {
+  const ui = await loadFreshUi();
+  const panelDef = ui.slots["sidebar.panels"];
+  const queries = [];
+  const h = makeHarness(async (method, payload) => {
+    queries.push({ method, payload });
+    return {
+      ready: true,
+      window_start: "2026-10-01",
+      window_end: "2027-04-30",
+      calendars: [],
+      events: [],
+    };
+  });
+
+  const cleanup = panelDef.mount(h.host, h.context);
+  await flushMicrotasks();
+
+  const dateInput = h.host.querySelector(".gantt-date-jump");
+  dateInput.value = "2026-12-01";
+  dateInput.dispatchEvent({ type: "change" });
+  await flushMicrotasks();
+
+  const scroll = h.host.querySelector(".gantt-scroll");
+  scroll.clientWidth = 400;
+  scroll.scrollWidth = 2000;
+  // 滚到最右侧边缘
+  scroll.scrollLeft = 1600;
+  scroll.dispatchEvent({ type: "scroll" });
+  await new Promise((r) => setTimeout(r, 230));
+
+  // focusDate 向后滑动 56 天（周视图）
+  assert.ok(h.host.querySelector(".gantt-date-jump").value > "2027-01-01");
+  // 再次滑到超过已覆盖范围，应触发新的 snapshot 查询
+  const scroll2 = h.host.querySelector(".gantt-scroll");
+  scroll2.clientWidth = 400;
+  scroll2.scrollWidth = 2000;
+  scroll2.scrollLeft = 1600;
+  scroll2.dispatchEvent({ type: "scroll" });
+  await new Promise((r) => setTimeout(r, 230));
+  assert.ok(queries.some((q) => q.payload.end > "2027-04-30"));
+  cleanup();
+});

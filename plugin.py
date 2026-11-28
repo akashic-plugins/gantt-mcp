@@ -7,9 +7,13 @@ REST API；日历数据的解析与分类着色沿用作者 calendar 插件的�
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import re
+import threading
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -30,11 +34,13 @@ TOKEN_REL = Path("plugin-data") / "calendar-github" / ".gcp-saved-tokens.json"
 PALETTE = ("sky", "sage", "lavender", "sand", "rose", "slate", "teal", "orange")
 BEIJING = timezone(timedelta(hours=8))  # 全插件统一用北京时间：派生字段、排序、创建都按 UTC+8
 
-# 时间窗口：基础窗口 + 按需扩展（照作者 calendar 插件 / FullCalendar 的做法）
+# 视口驱动的时间窗口：按需拉取请求视口 [start, end] 及其两侧缓冲，支持任意年份跳转。
 WINDOW_PAST_DAYS = 30
 WINDOW_FUTURE_DAYS = 120
-WINDOW_PAD_DAYS = 14       # 按需扩展时往外多留的缓冲
-SNAPSHOT_TTL = 30          # 秒，窗口够用时的缓存有效期
+WINDOW_PAD_DAYS = 14
+MAX_FETCH_SPAN_DAYS = 540
+SNAPSHOT_TTL = 30.0        # 秒，覆盖同视口请求时的缓存有效期
+CACHE_MAX_WINDOWS = 8      # 最多保留最近访问的 8 个时间窗快照
 MAX_PAGES_PER_CAL = 20     # 翻页硬上限，防 API 异常时无限循环
 
 # 2027 年中国大陆法定节假日放假安排（国务院办公厅 2026-11-05 发布，国办发明电〔2026〕10号）
@@ -51,6 +57,16 @@ CN_HOLIDAYS_2027 = (
 CN_HOLIDAY_CAL_ID = "cn-holiday@builtin"
 CN_HOLIDAY_CAL_NAME = "中国节假日"
 
+_EXPLICIT_CAT = re.compile(r"\[category:([^\]]+)\]")
+_TOKEN_LOCK = threading.Lock()
+_MEMORY_TOKENS: dict[Path, tuple[str, datetime]] = {}
+
+
+class _ApiHttpError(RuntimeError):
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
 
 # ---- token 与 Google API -------------------------------------------------
 
@@ -62,8 +78,7 @@ def _token_path(ctx: Context) -> Path:
     return workspace / TOKEN_REL
 
 
-def _load_token(ctx: Context) -> dict[str, object]:
-    path = _token_path(ctx)
+def _load_token(path: Path) -> dict[str, object]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -84,73 +99,88 @@ def _http_json(url: str, *, method: str = "GET", body: bytes | None = None,
             payload = json.loads(response.read())
     except HTTPError as error:
         detail = error.read().decode("utf-8", "replace")[:300]
-        raise RuntimeError(f"Google 日历 API {error.code}: {detail}") from error
+        raise _ApiHttpError(error.code, f"Google 日历 API {error.code}: {detail}") from error
     except (URLError, TimeoutError, ValueError) as error:
         raise RuntimeError(f"Google 日历 API 请求失败：{error}") from error
     return payload if isinstance(payload, dict) else {}
 
 
-def _access_token(ctx: Context) -> str:
-    """读令牌；过期则用 refresh_token 换新并写回 calendar 的令牌文件。"""
-    token = _load_token(ctx)
-    expiry = str(token.get("expiry") or "")
-    access = str(token.get("token") or "")
-    now = datetime.now(timezone.utc)
-    fresh = False
-    if expiry:
-        try:
-            exp = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
-            fresh = exp > now + timedelta(minutes=2) and bool(access)
-        except ValueError:
-            fresh = False
-    if fresh:
-        return access
+def _parse_token_expiry(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
-    body = urlencode({
-        "client_id": str(token.get("client_id") or ""),
-        "client_secret": str(token.get("client_secret") or ""),
-        "refresh_token": str(token.get("refresh_token") or ""),
-        "grant_type": "refresh_token",
-    }).encode()
-    uri = str(token.get("token_uri") or "https://oauth2.googleapis.com/token")
-    try:
-        req = Request(uri, data=body, method="POST",
-                      headers={"Content-Type": "application/x-www-form-urlencoded"})
-        with urlopen(req, timeout=20) as response:
-            grant = json.loads(response.read())
-    except (HTTPError, URLError, TimeoutError, ValueError) as error:
-        raise RuntimeError(f"刷新日历令牌失败，请在「Google 日历」插件里重新授权：{error}") from error
-    new_access = str(grant.get("access_token") or "")
-    if not new_access:
-        raise RuntimeError("刷新日历令牌失败：没有拿到 access_token")
-    token["token"] = new_access
-    if grant.get("expires_in") is not None:
-        exp = datetime.now(timezone.utc) + timedelta(seconds=int(grant["expires_in"]))
-        token["expiry"] = exp.isoformat().replace("+00:00", "Z")
-    try:
-        _token_path(ctx).write_text(json.dumps(token, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass  # 写不回也能用本次的新令牌
-    return new_access
+
+def _access_token(ctx: Context, *, force_refresh: bool = False) -> str:
+    """只读 calendar 的令牌文件；过期则在进程内存内加锁刷新，不回写跨插件文件。"""
+    path = _token_path(ctx)
+    with _TOKEN_LOCK:
+        now = datetime.now(timezone.utc)
+        margin = timedelta(minutes=2)
+
+        if not force_refresh:
+            cached = _MEMORY_TOKENS.get(path)
+            if cached and cached[1] > now + margin:
+                return cached[0]
+
+        token = _load_token(path)
+        access = str(token.get("token") or "")
+        disk_exp = _parse_token_expiry(token.get("expiry"))
+        if not force_refresh and access and disk_exp and disk_exp > now + margin:
+            _MEMORY_TOKENS[path] = (access, disk_exp)
+            return access
+
+        body = urlencode({
+            "client_id": str(token.get("client_id") or ""),
+            "client_secret": str(token.get("client_secret") or ""),
+            "refresh_token": str(token.get("refresh_token") or ""),
+            "grant_type": "refresh_token",
+        }).encode()
+        uri = str(token.get("token_uri") or "https://oauth2.googleapis.com/token")
+        try:
+            req = Request(uri, data=body, method="POST",
+                          headers={"Content-Type": "application/x-www-form-urlencoded"})
+            with urlopen(req, timeout=20) as response:
+                grant = json.loads(response.read())
+        except (HTTPError, URLError, TimeoutError, ValueError) as error:
+            _MEMORY_TOKENS.pop(path, None)
+            raise RuntimeError(f"刷新日历令牌失败，请在「Google 日历」插件里重新授权：{error}") from error
+        new_access = str(grant.get("access_token") or "")
+        if not new_access:
+            _MEMORY_TOKENS.pop(path, None)
+            raise RuntimeError("刷新日历令牌失败：没有拿到 access_token")
+        expires_in = int(grant.get("expires_in") or 3600)
+        exp = datetime.now(timezone.utc) + timedelta(seconds=max(60, expires_in))
+        _MEMORY_TOKENS[path] = (new_access, exp)
+        return new_access
 
 
 # ---- 事件规范化（沿用 calendar 插件字段） --------------------------------
 
-_EXPLICIT_CAT = __import__("re").compile(r"\[category:([^\]]+)\]")
-
-
-def _parse_iso(value: str, tz) -> datetime:
+def _parse_iso(value: str, tz) -> datetime | None:
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
         return dt if dt.tzinfo else dt.replace(tzinfo=tz)
     except ValueError:
-        return datetime.now(tz)
+        return None
 
 
-def _color_key(cal_id: str, color_id: str | None, primary: bool, idx: int) -> str:
+def _parse_date_prefix(value: object) -> date | None:
+    if not isinstance(value, str) or len(value) < 10:
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def _color_key(cal_id: str, color_id: str | None) -> str:
     if color_id and color_id.isdigit():
         return PALETTE[int(color_id) % len(PALETTE)]
-    import hashlib
     digest = hashlib.sha1(cal_id.encode()).digest()[0]
     return PALETTE[digest % len(PALETTE)]
 
@@ -169,15 +199,22 @@ def _normalize(raw: Mapping[str, object], *, cal_id: str, cal_name: str,
     all_day = False
     if isinstance(s_date, str) and not s_dt:
         all_day = True
-        sd = date.fromisoformat(s_date[:10])
-        ed = date.fromisoformat(e_date[:10]) if isinstance(e_date, str) else sd + timedelta(days=1)
+        sd = _parse_date_prefix(s_date)
+        if sd is None:
+            return None
+        ed = _parse_date_prefix(e_date) or (sd + timedelta(days=1))
         if ed <= sd:
             ed = sd + timedelta(days=1)
         s_str, e_str = sd.isoformat(), ed.isoformat()
-        s_inst, e_inst = datetime(sd.year, sd.month, sd.day, tzinfo=tz), datetime(ed.year, ed.month, ed.day, tzinfo=tz)
+        s_inst = datetime(sd.year, sd.month, sd.day, tzinfo=tz)
+        e_inst = datetime(ed.year, ed.month, ed.day, tzinfo=tz)
     elif isinstance(s_dt, str):
         s_inst = _parse_iso(s_dt, tz)
-        e_inst = _parse_iso(e_dt, tz) if isinstance(e_dt, str) else s_inst + timedelta(minutes=30)
+        if s_inst is None:
+            return None
+        e_inst = _parse_iso(e_dt, tz) if isinstance(e_dt, str) else None
+        if e_inst is None:
+            e_inst = s_inst + timedelta(minutes=30)
         if e_inst <= s_inst:
             e_inst = s_inst + timedelta(minutes=15)
         s_str, e_str = s_inst.astimezone(tz).isoformat(), e_inst.astimezone(tz).isoformat()
@@ -186,12 +223,14 @@ def _normalize(raw: Mapping[str, object], *, cal_id: str, cal_name: str,
 
     description = str(raw.get("description") or "").strip()
     explicit = ""
+    has_private_cat = False
     ext = raw.get("extendedProperties")
     if isinstance(ext, Mapping):
         priv = ext.get("private")
         if isinstance(priv, Mapping) and isinstance(priv.get("category"), str):
+            has_private_cat = True
             explicit = priv["category"].strip()
-    if not explicit:
+    if not has_private_cat and not explicit:
         m = _EXPLICIT_CAT.search(description)
         explicit = m.group(1).strip() if m else ""
 
@@ -213,24 +252,22 @@ def _normalize(raw: Mapping[str, object], *, cal_id: str, cal_name: str,
     }
 
 
-def _builtin_holidays(tz) -> list[dict[str, object]]:
-    """把内置中国节假日转成与 _normalize 同形状的事件。
-
-    全量注入、不受拉取窗口裁剪：节假日只有几条，让它们撑开甘特图时间轴，
-    lazyFetching 检测到末端节日贴边才会把 Google 事件窗口扩到全年。
-    """
+def _builtin_holidays(start: date, end: date, tz) -> list[dict[str, object]]:
+    """把落在 [start, end) 窗口内的内置中国节假日转成与 _normalize 同形状的事件。"""
     out: list[dict[str, object]] = []
-    for name, s_raw, e_raw in CN_HOLIDAYS_2027:
+    for holiday_name, s_raw, e_raw in CN_HOLIDAYS_2027:
         sd = date.fromisoformat(s_raw)
         ed_exclusive = date.fromisoformat(e_raw) + timedelta(days=1)  # Google 全天 end 是 exclusive
+        if ed_exclusive <= start or sd >= end:
+            continue
         s_inst = datetime(sd.year, sd.month, sd.day, tzinfo=tz)
         e_inst = datetime(ed_exclusive.year, ed_exclusive.month, ed_exclusive.day, tzinfo=tz)
         out.append({
-            "id": f"{CN_HOLIDAY_CAL_ID}:{name}",
+            "id": f"{CN_HOLIDAY_CAL_ID}:{holiday_name}",
             "calendar_id": CN_HOLIDAY_CAL_ID,
             "calendar_name": CN_HOLIDAY_CAL_NAME,
             "color": "orange",
-            "summary": name,
+            "summary": holiday_name,
             "location": "",
             "description": "国务院办公厅公布的 2027 年放假安排（仅放假日期，不含调休上班日）",
             "html_link": "https://www.gov.cn/zhengce/content/202611/content_7085101.htm",
@@ -244,93 +281,133 @@ def _builtin_holidays(tz) -> list[dict[str, object]]:
     return out
 
 
-# ---- 快照（带短时缓存） --------------------------------------------------
+# ---- 视口窗口快照（多窗口有限缓存） ----------------------------------------
+
+@dataclass
+class _CachedWindow:
+    start: date
+    end: date
+    fetched_at: float
+    payload: dict[str, object]
+
 
 class GanttSource:
     def __init__(self) -> None:
-        self._cache: dict[str, object] | None = None
-        self._cached_at = 0.0
-        self._inflight: asyncio.Task | None = None
-        # 历史已扩到的最宽窗口：扩窗只增不减，避免后续请求把之前拉到的远年日程甩掉。
-        self._window_start: date | None = None
-        self._window_end: date | None = None
+        self._windows: list[_CachedWindow] = []
+        self._calendars: list[dict[str, object]] = []
+        self._inflight: list[tuple[date, date, asyncio.Task[dict[str, object]]]] = []
 
     @staticmethod
     def _parse_day(value: object) -> date | None:
-        if isinstance(value, str) and len(value) >= 10:
-            try:
-                return date.fromisoformat(value[:10])
-            except ValueError:
-                return None
+        return _parse_date_prefix(value)
+
+    def invalidate(self) -> None:
+        self._windows.clear()
+
+    def known_calendars(self) -> set[str]:
+        return {str(c["id"]) for c in self._calendars}
+
+    @staticmethod
+    def _resolve_bounds(start: object, end: object) -> tuple[date, date]:
+        today = datetime.now(BEIJING).date()
+        need_start = GanttSource._parse_day(start)
+        need_end = GanttSource._parse_day(end)
+        if need_start is None and need_end is None:
+            need_start = today - timedelta(days=WINDOW_PAST_DAYS)
+            need_end = today + timedelta(days=WINDOW_FUTURE_DAYS)
+        elif need_start is None:
+            assert need_end is not None
+            need_start = need_end - timedelta(days=WINDOW_PAST_DAYS + WINDOW_FUTURE_DAYS)
+        elif need_end is None:
+            need_end = need_start + timedelta(days=WINDOW_PAST_DAYS + WINDOW_FUTURE_DAYS)
+        if need_end <= need_start:
+            need_end = need_start + timedelta(days=1)
+        if (need_end - need_start).days > MAX_FETCH_SPAN_DAYS:
+            raise PluginUiRpcInvalidRequest(f"单次时间跨度不能超过 {MAX_FETCH_SPAN_DAYS} 天")
+        return need_start, need_end
+
+    def _find_cached(self, need_start: date, need_end: date, now: float) -> dict[str, object] | None:
+        # 丢弃已过期的缓存，从最近使用往旧找覆盖 [need_start, need_end] 的条目
+        fresh: list[_CachedWindow] = [
+            entry for entry in self._windows
+            if now - entry.fetched_at < SNAPSHOT_TTL
+        ]
+        self._windows = fresh
+        for idx in range(len(fresh) - 1, -1, -1):
+            entry = fresh[idx]
+            if entry.start <= need_start and entry.end >= need_end:
+                fresh.append(fresh.pop(idx))
+                return entry.payload
         return None
 
     async def snapshot(self, ctx: Context, *, start: object = None, end: object = None,
                        refresh: bool = False) -> dict[str, object]:
-        need_start = self._parse_day(start)
-        need_end = self._parse_day(end)
-        # 与历史最宽窗口取并集：本次没带旧边界时也不回缩，保住之前拉到的远年日程。
-        if self._window_start is not None:
-            need_start = min(need_start, self._window_start) if need_start else self._window_start
-        if self._window_end is not None:
-            need_end = max(need_end, self._window_end) if need_end else self._window_end
-        # 记录合并后的请求边界（不含 _fetch 的 PAD），供后续取并集；只增不减。
-        if need_start is not None:
-            self._window_start = min(need_start, self._window_start) if self._window_start else need_start
-        if need_end is not None:
-            self._window_end = max(need_end, self._window_end) if self._window_end else need_end
+        need_start, need_end = self._resolve_bounds(start, end)
         now = time.monotonic()
-        cached = self._cache
-        covers = (
-            cached is not None
-            and (need_start is None or str(cached.get("window_start", "")) <= need_start.isoformat())
-            and (need_end is None or str(cached.get("window_end", "")) >= need_end.isoformat())
-        )
-        if not refresh and covers and now - self._cached_at < SNAPSHOT_TTL:
-            return cached
-        # 多个并发请求合并到同一个在途拉取，不重复打 Google。
-        # _fetch 是同步阻塞调用，必须 to_thread 包成 coroutine 才能 create_task。
-        if self._inflight is not None and not self._inflight.done() and not refresh:
-            return await self._inflight
-        task = asyncio.create_task(asyncio.to_thread(self._fetch, ctx, need_start, need_end))
-        self._inflight = task
+
+        if refresh:
+            self._windows.clear()
+        else:
+            hit = self._find_cached(need_start, need_end, now)
+            if hit is not None:
+                return hit
+            for inf_start, inf_end, task in self._inflight:
+                if not task.done() and inf_start <= need_start and inf_end >= need_end:
+                    return await task
+
+        fetch_start = need_start - timedelta(days=WINDOW_PAD_DAYS)
+        fetch_end = need_end + timedelta(days=WINDOW_PAD_DAYS)
+        task = asyncio.create_task(asyncio.to_thread(self._fetch, ctx, fetch_start, fetch_end))
+        entry = (fetch_start, fetch_end, task)
+        self._inflight.append(entry)
         try:
             result = await task
-            self._cache = result
-            self._cached_at = time.monotonic()
+            self._calendars = list(result.get("calendars", []))
+            self._windows.append(_CachedWindow(
+                start=fetch_start,
+                end=fetch_end,
+                fetched_at=time.monotonic(),
+                payload=result,
+            ))
+            if len(self._windows) > CACHE_MAX_WINDOWS:
+                self._windows = self._windows[-CACHE_MAX_WINDOWS:]
             return result
         finally:
-            self._inflight = None
+            self._inflight = [item for item in self._inflight if item[2] is not task]
 
-    def _fetch(self, ctx: Context, need_start: date | None,
-               need_end: date | None) -> dict[str, object]:
+    def _fetch(self, ctx: Context, start: date, end: date) -> dict[str, object]:
         tz = BEIJING
         token = _access_token(ctx)
         headers = {"Authorization": f"Bearer {token}"}
 
-        cal_payload = _http_json(f"{CALENDAR_API}/users/me/calendarList", headers=headers)
+        try:
+            cal_payload = _http_json(f"{CALENDAR_API}/users/me/calendarList", headers=headers)
+        except _ApiHttpError as error:
+            if error.code == 401:
+                token = _access_token(ctx, force_refresh=True)
+                headers = {"Authorization": f"Bearer {token}"}
+                cal_payload = _http_json(f"{CALENDAR_API}/users/me/calendarList", headers=headers)
+            else:
+                raise
+
         calendars: list[dict[str, object]] = []
-        for idx, item in enumerate(cal_payload.get("items") or []):
+        for item in cal_payload.get("items") or []:
             if not isinstance(item, Mapping) or item.get("deleted") or item.get("hidden"):
                 continue
             cal_id = str(item.get("id") or "").strip()
             if not cal_id:
                 continue
             primary = bool(item.get("primary"))
-            name = str(item.get("summaryOverride") or item.get("summary") or cal_id).strip()
+            cal_name = str(item.get("summaryOverride") or item.get("summary") or cal_id).strip()
+            raw_color_id = item.get("colorId")
+            color_id = str(raw_color_id) if raw_color_id else None
             calendars.append({
                 "id": cal_id,
-                "name": name,
+                "name": cal_name,
                 "primary": primary,
-                "color": _color_key(cal_id, str(item.get("colorId") or "") or None, primary, idx),
+                "color": _color_key(cal_id, color_id),
             })
 
-        today = datetime.now(tz).date()
-        start = today - timedelta(days=WINDOW_PAST_DAYS)
-        end = today + timedelta(days=WINDOW_FUTURE_DAYS)
-        if need_start is not None and need_start < start:
-            start = need_start - timedelta(days=WINDOW_PAD_DAYS)
-        if need_end is not None and need_end > end:
-            end = need_end + timedelta(days=WINDOW_PAD_DAYS)
         base_params = {
             "timeMin": datetime(start.year, start.month, start.day, tzinfo=tz).isoformat(),
             "timeMax": datetime(end.year, end.month, end.day, tzinfo=tz).isoformat(),
@@ -349,8 +426,12 @@ class GanttSource:
                 url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events?{urlencode(params)}"
                 try:
                     payload = _http_json(url, headers=headers)
+                except _ApiHttpError as error:
+                    if error.code == 401:
+                        raise RuntimeError("日历授权已失效，请在「Google 日历」插件里重新授权") from error
+                    break  # 单个只读/故障日历跳过，不影响其余
                 except RuntimeError:
-                    break  # 单个日历失败跳过，不影响其余
+                    break
                 for raw in payload.get("items") or []:
                     if isinstance(raw, Mapping):
                         ev = _normalize(raw, cal_id=cal_id, cal_name=str(cal["name"]),
@@ -360,8 +441,9 @@ class GanttSource:
                 page_token = str(payload.get("nextPageToken") or "") or None
                 if not page_token:
                     break
-        # 注入内置中国节假日（虚拟日历，全量注入撑开时间轴；不动用户 Google 数据）
-        events.extend(_builtin_holidays(tz))
+
+        # 注入落在 [start, end) 范围内的内置中国节假日（虚拟日历，不动用户 Google 数据）
+        events.extend(_builtin_holidays(start, end, tz))
         calendars.append({
             "id": CN_HOLIDAY_CAL_ID,
             "name": CN_HOLIDAY_CAL_NAME,
@@ -371,12 +453,17 @@ class GanttSource:
         events.sort(key=lambda e: (float(e["start_ts"]), str(e["summary"])))
         return {
             "ready": True,
-            "fetched_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "fetched_at": datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S"),
             "window_start": start.isoformat(),
             "window_end": end.isoformat(),
             "calendars": calendars,
             "events": events,
         }
+
+
+def _reject_builtin_calendar(cal_id: str) -> None:
+    if cal_id == CN_HOLIDAY_CAL_ID or cal_id.endswith("@builtin"):
+        raise PluginUiRpcInvalidRequest("内置节假日日历为只读，无法新增、修改或删除")
 
 
 def _build_event_body(payload: Mapping[str, object]) -> dict[str, object]:
@@ -392,11 +479,10 @@ def _build_event_body(payload: Mapping[str, object]) -> dict[str, object]:
     tz = BEIJING
     body: dict[str, object] = {"summary": summary}
     if all_day:
-        try:
-            sd = date.fromisoformat(start_raw[:10])
-            ed = date.fromisoformat((end_raw or start_raw)[:10])
-        except ValueError:
-            raise PluginUiRpcInvalidRequest("日期格式不正确") from None
+        sd = _parse_date_prefix(start_raw)
+        ed = _parse_date_prefix(end_raw or start_raw)
+        if sd is None or ed is None:
+            raise PluginUiRpcInvalidRequest("日期格式不正确")
         if ed < sd:
             raise PluginUiRpcInvalidRequest("结束日期不能早于开始日期")
         # Google 全天事件的 end 是 exclusive，用户填的结束日期是 inclusive，+1 天。
@@ -423,18 +509,18 @@ def _build_event_body(payload: Mapping[str, object]) -> dict[str, object]:
     else:
         # 编辑时选"无分类"要清掉旧的 category 标记。
         body["extendedProperties"] = {"private": {"category": ""}}
-    location = str(payload.get("location") or "").strip()
-    if location:
-        body["location"] = location
+    if "location" in payload:
+        body["location"] = str(payload.get("location") or "").strip()
     return body
 
 
-def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
+def _create_event(ctx: Context, source: GanttSource, payload: Mapping[str, object]) -> dict[str, object]:
     """用 calendar 的令牌在指定日历新建日程；成功后让快照缓存失效。"""
     cal_id = str(payload.get("calendar_id") or "").strip()
     if not cal_id:
         raise PluginUiRpcInvalidRequest("请选择一个日历")
-    known = {str(c["id"]) for c in (_source._cache or {}).get("calendars", [])}
+    _reject_builtin_calendar(cal_id)
+    known = source.known_calendars()
     if known and cal_id not in known:
         raise PluginUiRpcInvalidRequest("所选日历不在列表中，请刷新后重试")
     body = _build_event_body(payload)
@@ -445,16 +531,17 @@ def _create_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, obje
         body=json.dumps(body).encode("utf-8"),
         headers={"Authorization": f"Bearer {token}"},
     )
-    _source._cache = None
+    source.invalidate()
     return {"ok": True, "id": str(created.get("id") or ""), "summary": str(body.get("summary") or "")}
 
 
-def _update_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
+def _update_event(ctx: Context, source: GanttSource, payload: Mapping[str, object]) -> dict[str, object]:
     """编辑一条日程：PATCH 原事件，成功后让快照缓存失效。"""
     cal_id = str(payload.get("calendar_id") or "").strip()
     event_id = str(payload.get("event_id") or "").strip()
     if not cal_id or not event_id:
         raise PluginUiRpcInvalidRequest("编辑日程缺少日历或事件 ID")
+    _reject_builtin_calendar(cal_id)
     body = _build_event_body(payload)
     token = _access_token(ctx)
     url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events/{quote(event_id, safe='')}"
@@ -463,16 +550,17 @@ def _update_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, obje
         body=json.dumps(body).encode("utf-8"),
         headers={"Authorization": f"Bearer {token}"},
     )
-    _source._cache = None
+    source.invalidate()
     return {"ok": True, "id": str(updated.get("id") or event_id), "summary": str(body.get("summary") or "")}
 
 
-def _delete_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, object]:
+def _delete_event(ctx: Context, source: GanttSource, payload: Mapping[str, object]) -> dict[str, object]:
     """删除一条日程。DELETE 成功返回空 body，不能用 _http_json 解析。"""
     cal_id = str(payload.get("calendar_id") or "").strip()
     event_id = str(payload.get("event_id") or "").strip()
     if not cal_id or not event_id:
         raise PluginUiRpcInvalidRequest("删除日程缺少日历或事件 ID")
+    _reject_builtin_calendar(cal_id)
     token = _access_token(ctx)
     url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events/{quote(event_id, safe='')}"
     req = Request(url, method="DELETE", headers={"Authorization": f"Bearer {token}"})
@@ -486,33 +574,32 @@ def _delete_event(ctx: Context, payload: Mapping[str, object]) -> dict[str, obje
         raise RuntimeError(f"删除日程失败：Google 日历 API {error.code}: {detail}") from error
     except (URLError, TimeoutError) as error:
         raise RuntimeError(f"删除日程失败：{error}") from error
-    _source._cache = None
+    source.invalidate()
     return {"ok": True, "id": event_id}
 
 
-_source = GanttSource()
-
-
 async def apply(ctx: Context) -> None:
+    source = GanttSource()
+
     async def query(method: str, payload: dict[str, object], *, session_id, turn_id):
         if method in ("snapshot", "range"):
-            return await _source.snapshot(
+            return await source.snapshot(
                 ctx, start=payload.get("start"), end=payload.get("end"),
                 refresh=bool(payload.get("refresh")),
             )
         if method == "refresh":
-            return await _source.snapshot(
+            return await source.snapshot(
                 ctx, start=payload.get("start"), end=payload.get("end"), refresh=True,
             )
         if method == "create":
-            return await asyncio.to_thread(_create_event, ctx, payload)
+            return await asyncio.to_thread(_create_event, ctx, source, payload)
         if method == "update":
-            return await asyncio.to_thread(_update_event, ctx, payload)
+            return await asyncio.to_thread(_update_event, ctx, source, payload)
         if method == "delete":
-            return await asyncio.to_thread(_delete_event, ctx, payload)
+            return await asyncio.to_thread(_delete_event, ctx, source, payload)
         if method == "summary":
             try:
-                data = await _source.snapshot(ctx)
+                data = await source.snapshot(ctx)
                 return {"ready": True, "badge": {"text": str(len(data["events"])), "alert": False}}
             except Exception:
                 return {"ready": False}
