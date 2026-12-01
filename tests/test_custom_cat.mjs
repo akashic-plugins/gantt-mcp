@@ -1,0 +1,66 @@
+// 对"添加分类"的纯逻辑做单元验证：创建/持久化/同名复用/categoryOf 识别。
+// 插件只导出 default slots，内部函数用 vm 求值取出（去掉末尾 export 语句）。
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SRC = fs.readFileSync(path.resolve(__dirname, "..", "plugin_ui.js"), "utf8")
+  .replace(/export default[\s\S]*$/, "");
+
+function load() {
+  const store = new Map();
+  const sandbox = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+    },
+    document: { createElement: () => ({ style: {}, append() {}, addEventListener() {} }) },
+    window: { innerWidth: 1200, addEventListener() {}, removeEventListener() {} },
+    console,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(SRC + "\n;globalThis.__api = { newCustomCat, categoryOf, readCustomCats };", sandbox);
+  return { api: sandbox.__api, store };
+}
+
+const PALETTE = ["sky", "sage", "lavender", "sand", "rose", "slate", "teal", "orange"];
+
+test("newCustomCat creates, persists, and is reused by name", () => {
+  const { api } = load();
+  const a = api.newCustomCat("论文");
+  assert.ok(a && a.id.startsWith("custom-"));
+  assert.equal(a.label, "论文");
+  assert.ok(PALETTE.includes(a.color));
+
+  const b = api.newCustomCat("论文");
+  assert.equal(b.id, a.id);
+  assert.equal(b.color, a.color);          // 同名复用，颜色不变
+
+  const c = api.newCustomCat("展示");
+  assert.notEqual(c.id, a.id);
+
+  const list = api.readCustomCats();
+  assert.equal(list.length, 2);
+  assert.deepEqual(Array.from(list, (x) => x.id), [a.id, c.id]);
+
+  const ev = { explicit_category: a.id, summary: "写论文", calendar_name: "主", color: "sky", calendar_id: "primary" };
+  assert.equal(api.categoryOf(ev).id, a.id);
+  assert.equal(api.categoryOf(ev).label, "论文");
+});
+
+test("empty label is rejected", () => {
+  const { api } = load();
+  assert.equal(api.newCustomCat("   "), null);
+  assert.equal(api.newCustomCat(""), null);
+});
+
+test("custom cat color class maps to a defined CSS rule", () => {
+  const css = fs.readFileSync(path.resolve(__dirname, "..", "plugin_ui.css"), "utf8");
+  const { api } = load();
+  const cat = api.newCustomCat("会议");
+  assert.ok(css.includes(`.cat-c-${cat.color}`), `missing CSS for color ${cat.color}`);
+});

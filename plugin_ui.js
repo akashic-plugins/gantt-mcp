@@ -8,6 +8,7 @@ const VIEW_KEY = "akashic.gantt.view.v1";
 const SCALE_KEY = "akashic.gantt.scale.v1";
 const SORT_KEY = "akashic.gantt.sort-mode.v1";
 const ORDER_KEY = "akashic.gantt.order.v1";
+const CUSTOM_CAT_KEY = "akashic.gantt.custom-cats.v1";
 
 // 每天基础像素（缩放基准）
 const VIEW_PX = { day: 36, week: 13, month: 4.6 };
@@ -139,6 +140,31 @@ function readOrder() {
   catch { return []; }
 }
 function writeOrder(v) { try { localStorage.setItem(ORDER_KEY, JSON.stringify(v)); } catch {} }
+
+// 自定义分类：{id, label, color}。id 用 "custom-<slug>"，与内置 id 不冲突。
+function readCustomCats() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CUSTOM_CAT_KEY) || "[]");
+    if (!Array.isArray(v)) return [];
+    return v.filter((c) => c && typeof c.id === "string" && typeof c.label === "string"
+      && typeof c.color === "string" && PALETTE.includes(c.color));
+  } catch { return []; }
+}
+function writeCustomCats(v) { try { localStorage.setItem(CUSTOM_CAT_KEY, JSON.stringify(v)); } catch {} }
+function newCustomCat(label) {
+  const clean = String(label || "").trim();
+  if (!clean) return null;
+  const slug = clean.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-").replace(/^-|-$/g, "") || "cat";
+  const id = `custom-${slug}`;
+  const list = readCustomCats();
+  const hit = list.find((c) => c.id === id);
+  if (hit) return hit;  // 同名复用，颜色保持不变
+  const cat = { id, label: clean, color: PALETTE[(list.length + 2) % PALETTE.length] };
+  list.push(cat);
+  writeCustomCats(list);
+  return cat;
+}
+function allCategories() { return [...CAT_RULES, ...readCustomCats()]; }
 function evKey(ev) { return `${ev.calendar_id}\u0000${ev.id}`; }
 function isBuiltinEvent(ev) { return String(ev?.calendar_id || "").endsWith("@builtin"); }
 
@@ -166,7 +192,8 @@ const CAT_RULES = [
 const NO_CAT = { id: "none", label: "无分类", color: "slate" };
 function categoryOf(ev) {
   if (ev.explicit_category) {
-    const hit = CAT_RULES.find((r) => r.id === ev.explicit_category.toLowerCase());
+    const want = ev.explicit_category.toLowerCase();
+    const hit = allCategories().find((r) => r.id === want);
     if (hit) return hit;
   }
   const text = `${ev.summary} ${ev.calendar_name}`.toLowerCase();
@@ -666,10 +693,30 @@ function renderForm(state, editEv, range) {
   catSel.className = "gantt-input";
   const noneOpt = document.createElement("option"); noneOpt.value = "none"; noneOpt.textContent = "无分类";
   catSel.append(noneOpt);
-  for (const r of CAT_RULES) { const o = document.createElement("option"); o.value = r.id; o.textContent = r.label; catSel.append(o); }
+  function fillCatOptions(keep) {
+    catSel.replaceChildren(noneOpt);
+    for (const r of allCategories()) {
+      const o = document.createElement("option"); o.value = r.id; o.textContent = r.label; catSel.append(o);
+    }
+    const addOpt = document.createElement("option"); addOpt.value = "__new__"; addOpt.textContent = "＋ 新建分类…";
+    catSel.append(addOpt);
+    if (keep) catSel.value = keep;
+  }
+  fillCatOptions();
+  const newCatRow = h("div", "gantt-form-row", null, [
+    h("label", "gantt-fl", "新分类名"),
+    (() => {
+      const inp = document.createElement("input");
+      inp.type = "text"; inp.className = "gantt-input gantt-cat-name"; inp.placeholder = "输入分类名称，如 论文";
+      inp.maxLength = 40;
+      return inp;
+    })(),
+  ]);
+  newCatRow.style.display = "none";
+  catSel.addEventListener("change", () => { newCatRow.style.display = catSel.value === "__new__" ? "flex" : "none"; });
   if (editing) {
     const cur = categoryOf(editEv);
-    catSel.value = CAT_RULES.some((r) => r.id === cur.id) ? cur.id : "none";
+    fillCatOptions(allCategories().some((r) => r.id === cur.id) ? cur.id : "none");
   }
 
   const startRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始日"), startDate]);
@@ -693,6 +740,7 @@ function renderForm(state, editEv, range) {
     endRow,
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "地点"), locInput]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "分类"), catSel]),
+    newCatRow,
     h("div", "gantt-form-actions", null, [
       btn("gantt-btn", "取消", () => { state.showForm = false; state.editing = null; state.notice = null; state.draw(); }),
       btn("gantt-btn gantt-submit", editing ? "保存修改" : "添加", () => submit()),
@@ -702,11 +750,25 @@ function renderForm(state, editEv, range) {
   async function submit() {
     const summary = title.value.trim();
     if (!summary) { title.focus(); return; }
+    let category = catSel.value;
+    if (category === "__new__") {
+      const nameInp = newCatRow.querySelector(".gantt-cat-name");
+      const name = (nameInp?.value || "").trim();
+      if (!name) {
+        state.notice = { text: "请填写新分类名称", bad: true };
+        if (nameInp) nameInp.focus();
+        state.draw();
+        return;
+      }
+      const created = newCustomCat(name);
+      if (!created) return;
+      category = created.id;
+    }
     const payload = {
       summary,
       calendar_id: calSel.value,
       all_day: allDay.checked,
-      category: catSel.value,
+      category,
       location: locInput.value.trim(),
       start: allDay.checked ? startDate.value : `${startDate.value}T${timeStart.value}`,
       end: (endDate.value || startDate.value) + (allDay.checked ? "" : `T${timeEnd.value}`),
