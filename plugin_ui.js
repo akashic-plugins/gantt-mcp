@@ -9,6 +9,7 @@ const SCALE_KEY = "akashic.gantt.scale.v1";
 const SORT_KEY = "akashic.gantt.sort-mode.v1";
 const ORDER_KEY = "akashic.gantt.order.v1";
 const CUSTOM_CAT_KEY = "akashic.gantt.custom-cats.v1";
+const CAT_OVERRIDE_KEY = "akashic.gantt.cat-overrides.v1";
 
 // 每天基础像素（缩放基准）
 const VIEW_PX = { day: 36, week: 13, month: 4.6 };
@@ -151,20 +152,65 @@ function readCustomCats() {
   } catch { return []; }
 }
 function writeCustomCats(v) { try { localStorage.setItem(CUSTOM_CAT_KEY, JSON.stringify(v)); } catch {} }
-function newCustomCat(label) {
+// 内置分类的改名/换色覆盖：{ [id]: { label, color } }。不动 CAT_RULES 常量本身。
+function readCatOverrides() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CAT_OVERRIDE_KEY) || "{}");
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const out = {};
+    for (const [id, o] of Object.entries(v)) {
+      if (o && typeof o === "object") {
+        out[id] = {
+          label: typeof o.label === "string" && o.label.trim() ? o.label.trim() : undefined,
+          color: typeof o.color === "string" && PALETTE.includes(o.color) ? o.color : undefined,
+        };
+      }
+    }
+    return out;
+  } catch { return {}; }
+}
+function writeCatOverrides(v) { try { localStorage.setItem(CAT_OVERRIDE_KEY, JSON.stringify(v)); } catch {} }
+function applyOverride(rule) {
+  const o = readCatOverrides()[rule.id];
+  if (!o) return rule;
+  return { ...rule, label: o.label || rule.label, color: o.color || rule.color };
+}
+function newCustomCat(label, color) {
   const clean = String(label || "").trim();
   if (!clean) return null;
   const slug = clean.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-").replace(/^-|-$/g, "") || "cat";
   const id = `custom-${slug}`;
   const list = readCustomCats();
   const hit = list.find((c) => c.id === id);
-  if (hit) return hit;  // 同名复用，颜色保持不变
-  const cat = { id, label: clean, color: PALETTE[(list.length + 2) % PALETTE.length] };
+  if (hit) return hit;  // 同名复用
+  const cat = { id, label: clean, color: color && PALETTE.includes(color) ? color : PALETTE[(list.length + 2) % PALETTE.length] };
   list.push(cat);
   writeCustomCats(list);
   return cat;
 }
-function allCategories() { return [...CAT_RULES, ...readCustomCats()]; }
+function allCategories() { return [...CAT_RULES.map(applyOverride), ...readCustomCats()]; }
+function saveCategory(id, label, color) {
+  const clean = String(label || "").trim();
+  if (!clean) return false;
+  const builtin = CAT_RULES.some((r) => r.id === id);
+  if (builtin) {
+    const ov = readCatOverrides();
+    ov[id] = { label: clean, color: PALETTE.includes(color) ? color : undefined };
+    writeCatOverrides(ov);
+  } else {
+    const list = readCustomCats();
+    const c = list.find((x) => x.id === id);
+    if (!c) return false;
+    c.label = clean;
+    if (PALETTE.includes(color)) c.color = color;
+    writeCustomCats(list);
+  }
+  return true;
+}
+function removeCustomCat(id) {
+  if (id.startsWith("custom-")) writeCustomCats(readCustomCats().filter((c) => c.id !== id));
+}
+function isBuiltinCat(id) { return CAT_RULES.some((r) => r.id === id); }
 function evKey(ev) { return `${ev.calendar_id}\u0000${ev.id}`; }
 function isBuiltinEvent(ev) { return String(ev?.calendar_id || "").endsWith("@builtin"); }
 
@@ -421,6 +467,9 @@ function renderGantt(state, expanded) {
       state.draw();
     }));
   }
+  legend.append(btn("gantt-chip gantt-cat-add", "＋", () => {
+    state.showCatMgr = true; state.draw();
+  }, { "aria-label": "管理分类", title: "新建 / 编辑分类" }));
   if (legend.childElementCount) {
     root.append(legend);
     root.append(h("div", "gantt-legend-key", "圆点=日历归属 · 条底色=分类"));
@@ -850,6 +899,74 @@ function renderPopover(ev, state, close) {
   return box;
 }
 
+// 颜色选择器：一排色块，点选高亮，返回 { el, value() }。
+function colorPicker(current, onChange) {
+  const wrap = h("div", "gantt-color-picker");
+  let picked = current;
+  const dots = [];
+  for (const c of PALETTE) {
+    const d = btn("gantt-color-dot cat-c-" + c, "", () => {
+      picked = c;
+      for (const x of dots) x.classList.toggle("is-on", x._color === c);
+      if (onChange) onChange(c);
+    }, { "aria-label": "颜色 " + c, title: c });
+    d._color = c;
+    d.classList.toggle("is-on", c === picked);
+    dots.push(d);
+    wrap.append(d);
+  }
+  return { el: wrap, value: () => picked };
+}
+
+// 分类管理弹窗：新建（名字+颜色）+ 逐条重命名/换色/删除。
+function renderCatManager(state) {
+  const box = h("div", "gantt-popover gantt-catmgr");
+  const close = () => { state.showCatMgr = false; state.draw(); };
+  box.append(btn("gantt-pop-close", "\u00d7", close));
+  box.append(h("strong", "gantt-pop-title", "\u7ba1\u7406\u5206\u7c7b"));
+
+  const newRow = h("div", "gantt-catmgr-new");
+  const nameInp = document.createElement("input");
+  nameInp.type = "text"; nameInp.className = "gantt-input gantt-cat-name";
+  nameInp.placeholder = "\u5206\u7c7b\u540d\u79f0\uff0c\u5982 \u8bba\u6587"; nameInp.maxLength = 40;
+  const createPicker = colorPicker(PALETTE[4], null);
+  const addBtn = btn("gantt-btn gantt-catmgr-add", "\u6dfb\u52a0", () => {
+    const name = (nameInp.value || "").trim();
+    if (!name) return;
+    newCustomCat(name, createPicker.value());
+    state.draw();
+  });
+  newRow.append(nameInp, createPicker.el, addBtn);
+  box.append(h("div", "gantt-catmgr-label", "\u65b0\u5efa\u5206\u7c7b"));
+  box.append(newRow);
+
+  box.append(h("div", "gantt-catmgr-label", "\u5df2\u6709\u5206\u7c7b\uff08\u6539\u540d / \u6362\u8272\uff09"));
+  const list = h("div", "gantt-catmgr-list");
+  for (const cat of allCategories()) {
+    if (cat.id === "none") continue;
+    const row = h("div", "gantt-catmgr-item");
+    const inp = document.createElement("input");
+    inp.type = "text"; inp.className = "gantt-input"; inp.value = cat.label; inp.maxLength = 40;
+    const picker = colorPicker(cat.color, null);
+    const save = btn("gantt-btn gantt-catmgr-save", "\u4fdd\u5b58", () => {
+      if (saveCategory(cat.id, inp.value, picker.value())) {
+        state.notice = { text: "\u5206\u7c7b\u5df2\u66f4\u65b0", bad: false };
+        state.draw();
+      }
+    });
+    row.append(inp, picker.el, save);
+    if (!isBuiltinCat(cat.id)) {
+      row.append(btn("gantt-btn gantt-catmgr-del", "\u5220\u9664", () => {
+        removeCustomCat(cat.id);
+        state.draw();
+      }));
+    }
+    list.append(row);
+  }
+  box.append(list);
+  return box;
+}
+
 function mount(host, context) {
   const isCompact = () => typeof context.panel?.size === "function"
     ? context.panel.size() === "compact"
@@ -885,6 +1002,7 @@ function mount(host, context) {
     editing: null,
     notice: null,
     selected: null,
+    showCatMgr: false,
     draw: () => {},
     actions: {},
   };
@@ -1032,6 +1150,7 @@ function mount(host, context) {
     const ganttRoot = renderGantt(state, expanded);
     root.append(ganttRoot);
     if (state.selected) root.append(renderPopover(state.selected, state, () => { state.selected = null; state.draw(); }));
+    if (state.showCatMgr) root.append(renderCatManager(state));
     host.replaceChildren(root);
     ganttRoot._applyScroll?.();
     // 视口范围随宽度/缩放/焦点变化，缓存没覆盖就补拉；按 key 去重 + 去抖，避免连发多次请求。

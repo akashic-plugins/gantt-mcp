@@ -367,3 +367,34 @@
 .cal-c-slate    { background: color-mix(in srgb, #94a3b8 26%, transparent); }
 .cal-c-teal     { background: color-mix(in srgb, #2dd4bf 24%, transparent); }
 .cal-c-orange   { background: color-mix(in srgb, #fb923c 26%, transparent); }
+
+/* 分类管理：图例末尾的 ＋ 与弹窗 */
+.gantt-chip.gantt-cat-add { font-weight: 700; min-width: 22px; color: var(--ak-ink-secondary); }
+.gantt-catmgr { gap: 8px; max-height: 320px; overflow-y: auto; }
+.gantt-catmgr-label { font-size: 0.85em; color: var(--ak-ink-muted); margin-top: 2px; }
+.gantt-catmgr-new, .gantt-catmgr-item {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.gantt-catmgr-new .gantt-input { flex: 1 1 120px; min-width: 90px; }
+.gantt-catmgr-item { padding: 3px 0; border-top: 1px solid var(--ak-rule-subtle); }
+.gantt-catmgr-item .gantt-input { flex: 1 1 120px; min-width: 90px; }
+.gantt-catmgr-list { display: flex; flex-direction: column; }
+.gantt-color-picker { display: inline-flex; gap: 3px; align-items: center; }
+.gantt-color-dot {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid transparent; cursor: pointer; padding: 0; box-sizing: border-box;
+  outline: 1px solid var(--ak-rule-subtle);
+}
+.gantt-color-dot.is-on { border-color: var(--ak-rule-focus); transform: scale(1.15); }
+.gantt-catmgr-add, .gantt-catmgr-save { padding: 2px 8px; font-size: 0.9em; }
+.gantt-catmgr-del { padding: 2px 6px; font-size: 0.85em; color: var(--ak-ink-muted); }
+
+/* 色块用实色，覆盖 cat-c-* 的浅透明背景 */
+.gantt-color-dot.cat-c-sky      { background: #38bdf8; }
+.gantt-color-dot.cat-c-sage     { background: #34d399; }
+.gantt-color-dot.cat-c-lavender { background: #a78bfa; }
+.gantt-color-dot.cat-c-sand     { background: #fbbf24; }
+.gantt-color-dot.cat-c-rose     { background: #fb7185; }
+.gantt-color-dot.cat-c-slate    { background: #94a3b8; }
+.gantt-color-dot.cat-c-teal     { background: #2dd4bf; }
+.gantt-color-dot.cat-c-orange   { background: #fb923c; }

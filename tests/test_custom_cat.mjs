@@ -23,7 +23,7 @@ function load() {
     console,
   };
   vm.createContext(sandbox);
-  vm.runInContext(SRC + "\n;globalThis.__api = { newCustomCat, categoryOf, readCustomCats };", sandbox);
+  vm.runInContext(SRC + "\n;globalThis.__api = { newCustomCat, categoryOf, readCustomCats, allCategories, saveCategory, readCatOverrides, removeCustomCat, isBuiltinCat };", sandbox);
   return { api: sandbox.__api, store };
 }
 
@@ -63,4 +63,52 @@ test("custom cat color class maps to a defined CSS rule", () => {
   const { api } = load();
   const cat = api.newCustomCat("会议");
   assert.ok(css.includes(`.cat-c-${cat.color}`), `missing CSS for color ${cat.color}`);
+});
+
+const CAT_OVERRIDE_KEY = "akashic.gantt.cat-overrides.v1";
+const CUSTOM_CAT_KEY = "akashic.gantt.custom-cats.v1";
+
+test("saveCategory overrides a builtin label/color without mutating the constant", () => {
+  const { api, store } = load();
+  const before = api.allCategories().find((c) => c.id === "exam");
+  assert.equal(before.label, "考试");
+  assert.equal(before.color, "rose");
+  assert.ok(api.isBuiltinCat("exam"));
+
+  assert.equal(api.saveCategory("exam", "期终", "teal"), true);
+  const after = api.allCategories().find((c) => c.id === "exam");
+  assert.equal(after.label, "期终");
+  assert.equal(after.color, "teal");
+
+  // 覆盖落盘
+  const ov = JSON.parse(store.get(CAT_OVERRIDE_KEY));
+  assert.equal(ov.exam.label, "期终");
+  assert.equal(ov.exam.color, "teal");
+
+  // categoryOf 的显式分类也认覆盖后的颜色/名字
+  const ev = { explicit_category: "exam", summary: "x", calendar_name: "y", color: "sky", calendar_id: "primary" };
+  assert.equal(api.categoryOf(ev).label, "期终");
+  assert.equal(api.categoryOf(ev).color, "teal");
+});
+
+test("saveCategory renames/recolor a custom cat; removeCustomCat deletes it", () => {
+  const { api } = load();
+  const cat = api.newCustomCat("论文", "sky");
+  assert.equal(cat.color, "sky");
+  assert.ok(!api.isBuiltinCat(cat.id));
+
+  assert.equal(api.saveCategory(cat.id, "毕业论文", "orange"), true);
+  let got = api.allCategories().find((c) => c.id === cat.id);
+  assert.equal(got.label, "毕业论文");
+  assert.equal(got.color, "orange");
+
+  api.removeCustomCat(cat.id);
+  got = api.allCategories().find((c) => c.id === cat.id);
+  assert.equal(got, undefined);
+});
+
+test("newCustomCat honors an explicit color", () => {
+  const { api } = load();
+  const cat = api.newCustomCat("展示", "teal");
+  assert.equal(cat.color, "teal");
 });
