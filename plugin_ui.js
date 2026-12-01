@@ -977,6 +977,16 @@ function mount(host, context) {
   let alive = true;
   let reqSeq = 0;
 
+  // 手机端宿主抽屉默认是 compact 半屏；甘特图需要高度，挂载时自动拉高一次（走宿主自己的状态机）。
+  // 只点当前面板所在抽屉的「拉高」按钮，不碰别的面板。
+  if (typeof window !== "undefined" && (window.innerWidth < 600)) {
+    try {
+      const drawer = host && host.closest ? host.closest(".sidebar-panels") : null;
+      const grab = drawer && drawer.querySelector('.sidebar-panels__grab[aria-label="拉高"]');
+      if (drawer && drawer.getAttribute("data-size") === "compact" && grab) grab.click();
+    } catch {}
+  }
+
   const initialFocus = mem?.focusDate ?? isoDay(bjToday());
   const initialFocusDt = dateOf(initialFocus) || bjToday();
 
