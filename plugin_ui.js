@@ -52,6 +52,34 @@ function btn(cls, text, onClick, attrs = {}) {
   n.addEventListener("click", onClick);
   return n;
 }
+// 内联 SVG 图标（不用 emoji）：返回 <svg> 节点。
+function svgIcon(paths, size = 16) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.4");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  for (const d of paths) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+// 图标路径
+const ICON_CAL = ["M2.5 4.5h11v9h-11z", "M2.5 7.5h11", "M5.5 2.5v3", "M10.5 2.5v3"];
+const ICON_CAL_DOT = ["M2.5 4.5h11v9h-11z", "M2.5 7.5h11", "M5.5 2.5v3", "M10.5 2.5v3", "M5 10h1.5"];
+const ICON_PIN = ["M8 14s4.5-4.2 4.5-7a4.5 4.5 0 1 0-9 0C3.5 9.8 8 14 8 14z", "M8 7.2a1.3 1.3 0 1 0 0-2.6 1.3 1.3 0 0 0 0 2.6"];
+const ICON_OPEN = ["M6.5 3H4a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 4 13h7a1.5 1.5 0 0 0 1.5-1.5V9", "M9.5 2.5H13.5V6.5", "M13.5 2.5 7.5 8.5"];
+const ICON_EDIT = ["M11.2 2.8a1.7 1.7 0 0 1 2.4 2.4L5.4 13.4 2 14.5l1.1-3.4z"];
+const ICON_TRASH = ["M2.5 4.5h11", "M6 4.5v-2h4v2", "M4 4.5l.7 9h6.6l.7-9"];
+
 function pad2(n) { return String(n).padStart(2, "0"); }
 
 // ---- 纯 UTC 日历日运算（彻底隔离浏览器本地时区与夏令时差异） ----------------
@@ -891,41 +919,98 @@ function renderForm(state, editEv, range) {
 // 6. 日程详情弹窗
 // ═══════════════════════════════════════════════════════════════════════
 
+// 事件详情卡片：右侧抽屉（窄屏为底部弹出）。
+// 视觉层级只有三级——标题 / 时间日期 / 灰色辅助信息；全卡只在标题下和操作区上各一条分隔线。
 function renderPopover(ev, state, close) {
-  const box = h("div", "gantt-popover");
-  const confirm = { on: false, timer: null };
   const readonly = isBuiltinEvent(ev);
-  box.append(btn("gantt-pop-close", "×", close));
-  box.append(h("strong", "gantt-pop-title", ev.summary));
   const parts = humanParts(ev);
-  const when = h("div", "gantt-pop-when");
-  when.append(h("div", "gantt-pop-date", parts.date));
-  const timeEl = h("div", `gantt-pop-time${ev.all_day ? " is-allday" : ""}`, parts.time);
-  timeEl.title = parts.raw;
-  when.append(timeEl);
-  box.append(when);
-  if (ev.calendar_name) box.append(h("div", "gantt-pop-meta", `日历：${ev.calendar_name}${readonly ? "（只读）" : ""}`));
-  if (ev.location) box.append(h("div", "gantt-pop-meta", ev.location));
-  if (ev.description) box.append(h("p", "gantt-pop-desc", ev.description));
-  if (ev.html_link) {
-    const a = h("a", "gantt-pop-link", readonly ? "查看官方公告" : "在 Google 日历打开");
-    a.href = ev.html_link; a.target = "_blank"; a.rel = "noopener noreferrer";
-    box.append(a);
+  const drawer = h("aside", "gantt-detail");
+
+  // 头部：kicker + 全天徽章 + 关闭
+  const head = h("div", "gantt-detail-head");
+  head.append(h("span", "gantt-detail-kicker", "事件详情"));
+  if (ev.all_day) head.append(h("span", "gantt-detail-badge", "全天"));
+  head.append(btn("gantt-detail-close", "×", close, { "aria-label": "关闭", title: "关闭" }));
+  drawer.append(head);
+
+  // 一级：标题
+  drawer.append(h("h2", "gantt-detail-title", ev.summary));
+
+  // 二级/三级：日期、日历、地点、描述
+  const body = h("div", "gantt-detail-body");
+
+  const dateRow = h("div", "gantt-detail-row");
+  dateRow.append(
+    h("span", "gantt-detail-icon", null, [svgIcon(ICON_CAL)]),
+    h("div", "gantt-detail-text", null, [
+      h("div", "gantt-detail-primary", parts.date),
+      h("div", "gantt-detail-secondary", ev.all_day ? "全天" : parts.time),
+    ]),
+  );
+  body.append(dateRow);
+
+  if (ev.calendar_name) {
+    const text = h("div", "gantt-detail-text", null, [
+      h("div", "gantt-detail-primary", ev.calendar_name + (readonly ? " · 只读" : "")),
+    ]);
+    const mail = String(ev.calendar_id || "");
+    if (mail.includes("@")) text.append(h("div", "gantt-detail-secondary", mail));
+    const calRow = h("div", "gantt-detail-row");
+    calRow.append(h("span", "gantt-detail-icon", null, [svgIcon(ICON_CAL_DOT)]), text);
+    body.append(calRow);
   }
+
+  if (ev.location) {
+    body.append(h("div", "gantt-detail-row", null, [
+      h("span", "gantt-detail-icon", null, [svgIcon(ICON_PIN)]),
+      h("div", "gantt-detail-text", null, [h("div", "gantt-detail-primary", ev.location)]),
+    ]));
+  }
+
+  if (ev.description) body.append(h("p", "gantt-detail-desc", ev.description));
+  drawer.append(body);
+
+  // 底部操作区（固定）
+  const actions = h("div", "gantt-detail-actions");
+  if (ev.html_link) {
+    const a = document.createElement("a");
+    a.className = "gantt-detail-action";
+    a.href = ev.html_link;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.append(svgIcon(ICON_OPEN, 14), readonly ? "查看官方公告" : "在 Google 日历打开");
+    actions.append(a);
+  }
+
   if (!readonly) {
-    const delBtn = btn("gantt-pop-del", "删除日程", async () => {
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "gantt-detail-action";
+    editBtn.append(svgIcon(ICON_EDIT, 14), "编辑");
+    editBtn.addEventListener("click", () => state.actions.edit(ev));
+    actions.append(editBtn);
+
+    const confirm = { on: false, timer: null };
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "gantt-detail-action gantt-detail-danger";
+    delBtn.title = "删除日程";
+    delBtn.append(svgIcon(ICON_TRASH, 14));
+    delBtn.addEventListener("click", async () => {
       if (!confirm.on) {
         confirm.on = true;
-        delBtn.textContent = "再点一次确认删除";
+        delBtn.classList.add("is-confirming");
+        delBtn.append("确认删除");
         confirm.timer = setTimeout(() => {
           confirm.on = false;
-          delBtn.textContent = "删除日程";
+          delBtn.classList.remove("is-confirming");
+          delBtn.textContent = "";
+          delBtn.append(svgIcon(ICON_TRASH, 14));
         }, 4000);
         return;
       }
       clearTimeout(confirm.timer);
       delBtn.disabled = true;
-      delBtn.textContent = "删除中…";
       try {
         await state.actions.delete({ calendar_id: ev.calendar_id, event_id: ev.id });
         state.selected = null;
@@ -936,19 +1021,12 @@ function renderPopover(ev, state, close) {
         state.draw();
       }
     });
-    box.append(h("div", "gantt-pop-actions", null, [
-      btn("gantt-pop-edit", "编辑日程", () => state.actions.edit(ev)),
-      delBtn,
-    ]));
+    actions.append(delBtn);
   }
-  return box;
+
+  drawer.append(actions);
+  return drawer;
 }
-
-// 颜色选择器：一排色块，点选高亮，返回 { el, value() }。
-// ═══════════════════════════════════════════════════════════════════════
-// 7. 分类管理弹窗
-// ═══════════════════════════════════════════════════════════════════════
-
 function colorPicker(current, onChange) {
   const wrap = h("div", "gantt-color-picker");
   let picked = current;

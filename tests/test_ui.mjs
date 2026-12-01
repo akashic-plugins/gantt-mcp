@@ -98,6 +98,8 @@ function installFakeDom() {
   const storage = new Map();
   globalThis.document = {
     createElement: (tag) => new FakeElement(tag),
+    // SVG 图标走 createElementNS，用同一套 FakeElement 即可
+    createElementNS: (_ns, tag) => new FakeElement(tag),
     activeElement: null,
   };
   globalThis.window = {
@@ -268,7 +270,7 @@ test("jumping to 2030 fetches only 2030 window, keeps scroll in 2030 when select
   const scrollBefore = h.host.querySelector(".gantt-scroll").scrollLeft;
   bar.click();
   await new Promise((r) => setTimeout(r, 220));
-  assert.ok(h.host.querySelector(".gantt-popover"));
+  assert.ok(h.host.querySelector(".gantt-detail"));
   assert.equal(h.host.querySelector(".gantt-date-jump").value, "2030-05-15");
   assert.equal(h.host.querySelector(".gantt-scroll").scrollLeft, scrollBefore);
 
@@ -357,9 +359,10 @@ test("cross-year spanning event is clamped to viewport and timed multi-day event
   const holBar = bars.find((b) => b.title.includes("元旦·2027"));
   holBar.click();
   await new Promise((r) => setTimeout(r, 220));
-  assert.ok(h.host.querySelector(".gantt-popover"));
-  assert.equal(h.host.querySelector(".gantt-pop-edit"), null);
-  assert.equal(h.host.querySelector(".gantt-pop-del"), null);
+  assert.ok(h.host.querySelector(".gantt-detail"));
+  // 只读（@builtin）事件不应出现编辑/删除按钮
+  assert.equal(h.host.querySelector(".gantt-detail-action.gantt-detail-danger"), null);
+  assert.equal(h.host.querySelectorAll(".gantt-detail-action").filter((b) => b.tagName === "BUTTON").length, 0);
   cleanup();
 });
 
@@ -418,7 +421,7 @@ test("editing event to move it to 2030 refreshes and jumps viewport to 2030", as
   // 打开详情 → 点击编辑 → 改到 2030-09-10 → 保存
   h.host.querySelector(".gantt-bar").click();
   await new Promise((r) => setTimeout(r, 220));
-  h.host.querySelector(".gantt-pop-edit").click();
+  h.host.querySelectorAll(".gantt-detail-action").find((b) => b.tagName === "BUTTON").click();
 
   const form = h.host.querySelector(".gantt-form");
   assert.ok(form);

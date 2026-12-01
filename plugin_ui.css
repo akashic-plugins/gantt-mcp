@@ -260,73 +260,172 @@
 .gantt-form-row input[type="checkbox"] { flex: 0 0 auto; }
 .gantt-form-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
 
-.gantt-popover {
-  position: sticky;
+/* 事件详情：桌面为右侧抽屉，窄屏为底部弹出。视觉层级三级：标题 / 日期时间 / 灰色辅助。 */
+.gantt-root { position: relative; }
+
+.gantt-detail {
+  position: absolute;
+  top: 0;
+  right: 0;
   bottom: 0;
-  z-index: 10; /* 高于左列 sticky 的 z-index:4，避免标题列盖住弹窗内容 */
-  margin-top: 6px;
-  padding: 8px 10px;
+  width: min(340px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--ak-paper-sheet);
+  border-left: 1px solid var(--ak-rule-default);
+  box-shadow: -12px 0 32px color-mix(in srgb, #000 10%, transparent);
+  z-index: 20;
+  overflow-y: auto;
+}
+
+/* 头部：kicker + 全天徽章 + 关闭 */
+.gantt-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px 0;
+}
+.gantt-detail-kicker {
+  font-size: 0.76em;
+  letter-spacing: 0.05em;
+  color: var(--ak-ink-muted);
+}
+.gantt-detail-badge {
+  font-size: 0.72em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #34d399 22%, transparent);
+  color: var(--ak-ink-primary);
+}
+.gantt-detail-close {
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ak-ink-muted);
+  font-size: 1.15em;
+  line-height: 1;
+  cursor: pointer;
+}
+.gantt-detail-close:hover { background: var(--ak-paper-raised); color: var(--ak-ink-primary); }
+
+/* 一级：标题 */
+.gantt-detail-title {
+  margin: 10px 16px 0;
+  font-size: 1.55em;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ak-ink-primary);
+  word-break: break-word;
+}
+
+/* 内容区：只在标题下一条分隔线 */
+.gantt-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+  padding: 16px 16px 0;
+  border-top: 1px solid var(--ak-rule-subtle);
+  flex: 1 1 auto;
+}
+
+.gantt-detail-row { display: flex; align-items: flex-start; gap: 12px; }
+.gantt-detail-icon {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: var(--ak-paper-raised);
+  color: var(--ak-ink-secondary);
+}
+.gantt-detail-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.gantt-detail-primary {
+  font-size: 1em;
+  line-height: 1.35;
+  color: var(--ak-ink-primary);
+}
+.gantt-detail-secondary {
+  font-size: 0.85em;
+  line-height: 1.3;
+  color: var(--ak-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gantt-detail-desc {
+  margin: 0;
+  font-size: 0.9em;
+  line-height: 1.5;
+  color: var(--ak-ink-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+/* 底部操作区：只在操作区上一条分隔线 */
+.gantt-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  margin-top: auto;
+  border-top: 1px solid var(--ak-rule-subtle);
+}
+.gantt-detail-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
   border: 1px solid var(--ak-rule-default);
   border-radius: 8px;
   background: var(--ak-paper-sheet);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 0.8em;
-}
-.gantt-pop-close { align-self: flex-end; border: none; background: none; color: var(--ak-ink-muted); cursor: pointer; font-size: 1em; }
-.gantt-pop-title { font-weight: 600; }
-.gantt-pop-when {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 0 8px;
-  margin: 2px 0;
-  border-top: 1px solid var(--ak-rule-subtle);
-  border-bottom: 1px solid var(--ak-rule-subtle);
-}
-.gantt-pop-date {
-  font-size: 0.78em;
-  color: var(--ak-ink-muted);
-  letter-spacing: 0.02em;
-}
-.gantt-pop-time {
-  font-family: var(--ak-type-technical);
-  font-size: 1.45em;
-  font-weight: 600;
-  line-height: 1.15;
-  color: var(--ak-ink-primary);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
-}
-.gantt-pop-time.is-allday { font-family: var(--ak-type-reading); font-size: 1.15em; color: var(--ak-rule-focus); }
-.gantt-pop-meta { color: var(--ak-ink-secondary); font-size: 0.92em; }
-.gantt-pop-desc { margin: 2px 0; color: var(--ak-ink-secondary); white-space: pre-wrap; word-break: break-word; }
-.gantt-pop-link { color: var(--ak-rule-focus); text-decoration: underline; }
-.gantt-pop-actions { display: flex; gap: 6px; margin-top: 4px; }
-.gantt-pop-del {
-  border: 1px solid var(--ak-rule-default);
-  background: var(--ak-paper-raised);
   color: var(--ak-ink-secondary);
-  border-radius: 6px;
-  padding: 3px 9px;
   font: inherit;
-  font-size: 0.78em;
+  font-size: 0.85em;
+  text-decoration: none;
   cursor: pointer;
 }
-.gantt-pop-del:hover { border-color: var(--ak-rule-focus); }
-.gantt-pop-del:disabled { opacity: 0.5; cursor: default; }
-.gantt-pop-edit {
-  border: 1px solid var(--ak-rule-focus);
-  background: var(--ak-paper-sheet);
-  color: var(--ak-rule-focus);
-  border-radius: 6px;
-  padding: 3px 9px;
-  font: inherit;
-  font-size: 0.78em;
-  cursor: pointer;
+.gantt-detail-action:hover { border-color: var(--ak-rule-focus); color: var(--ak-ink-primary); }
+.gantt-detail-action:disabled { opacity: 0.5; cursor: default; }
+.gantt-detail-danger {
+  margin-left: auto;
+  padding: 7px 9px;
+  border-color: transparent;
+  background: transparent;
+  color: #c2410c;
 }
-.gantt-pop-edit:hover { background: var(--ak-paper-raised); }
+.gantt-detail-danger:hover { background: color-mix(in srgb, #c2410c 12%, transparent); border-color: transparent; color: #c2410c; }
+.gantt-detail-danger.is-confirming {
+  padding: 7px 12px;
+  border-color: color-mix(in srgb, #c2410c 40%, transparent);
+  background: color-mix(in srgb, #c2410c 12%, transparent);
+}
+
+/* 窄屏：底部弹出面板 */
+.gantt-panel.is-narrow .gantt-detail {
+  position: fixed;
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  max-height: 72vh;
+  border-left: none;
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -10px 32px color-mix(in srgb, #000 18%, transparent);
+}
+.gantt-panel.is-narrow .gantt-detail-title { font-size: 1.35em; }
 
 /* 圆点=日历归属(cal-c-*)，条底色=事件分类(cat-c-*)，两套独立 */
 .cat-c-sky      { background: color-mix(in srgb, #38bdf8 26%, transparent); }
@@ -350,10 +449,6 @@
 .gantt-panel.is-narrow .gantt-btn,
 .gantt-panel.is-narrow .gantt-seg-btn,
 .gantt-panel.is-narrow .gantt-chip,
-.gantt-panel.is-narrow .gantt-pop-del,
-.gantt-panel.is-narrow .gantt-pop-edit {
-  padding-top: 5px; padding-bottom: 5px; font-size: 0.9em;
-}
 .gantt-panel.is-narrow .gantt-row { min-height: 38px; }
 .gantt-panel.is-narrow .gantt-lane { min-height: 38px; }
 .gantt-panel.is-narrow .gantt-bar { top: 9px; }
@@ -361,7 +456,6 @@
 .gantt-panel.is-narrow .gantt-input,
 .gantt-panel.is-narrow .gantt-date-jump { font-size: 16px; padding: 5px 8px; max-width: none; }
 .gantt-panel.is-narrow .gantt-form input[type="checkbox"] { width: 18px; height: 18px; }
-.gantt-panel.is-narrow .gantt-popover { font-size: 0.9em; }
 
 /* 透亮色板：半透明底色 + 主题文字，亮暗主题都清晰 */
 .cal-c-sky      { background: color-mix(in srgb, #38bdf8 24%, transparent); }
