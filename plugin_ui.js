@@ -1,4 +1,12 @@
-// gantt-mcp 侧栏甘特面板：视口驱动日期加载、任意年份跳转与滚动续载、日/周/月三视图、分类着色过滤、增删改日程。
+// gantt-mcp 侧栏甘特面板。
+//
+// 文件结构（单文件是宿主限制：宿主只读取并下发一个 module）：
+//   1a. DOM 与日期工具      1b. 本地存储
+//   2.  分类与事件工具       3.  刻度与视口
+//   4.  甘特图渲染           5.  表单（新建 / 编辑）
+//   6.  日程详情弹窗         7.  分类管理弹窗
+//   8.  挂载与生命周期       9.  面板定义
+//
 
 const ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5h9M2 8h12M2 12.5h7"/><path d="M4 2v3M9 6.5v3M6 11v3"/></svg>';
 const DOW = ["日", "一", "二", "三", "四", "五", "六"];
@@ -25,6 +33,10 @@ const VIEWPORT_MIN_DAYS = 7;
 const VIEWPORT_MAX_DAYS = 500; // 后端 MAX_FETCH_SPAN_DAYS=540，这里留余量
 
 let mem = null;
+
+// ═══════════════════════════════════════════════════════════════════════
+// 1a. DOM 与日期工具
+// ═══════════════════════════════════════════════════════════════════════
 
 function h(tag, cls, text, children) {
   const n = document.createElement(tag);
@@ -125,6 +137,10 @@ function eventDayBounds(ev) {
   return { start: sd, end: ed && ed > sd ? addDays(ed, 1) : addDays(sd, 1) };
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// 1b. 本地存储
+// ═══════════════════════════════════════════════════════════════════════
+
 function readHidden() {
   try { const v = JSON.parse(localStorage.getItem(HIDDEN_KEY) || "[]"); return Array.isArray(v) ? new Set(v) : new Set(); }
   catch { return new Set(); }
@@ -213,6 +229,10 @@ function removeCustomCat(id) {
 function isBuiltinCat(id) { return CAT_RULES.some((r) => r.id === id); }
 function evKey(ev) { return `${ev.calendar_id}\u0000${ev.id}`; }
 function isBuiltinEvent(ev) { return String(ev?.calendar_id || "").endsWith("@builtin"); }
+
+// ═══════════════════════════════════════════════════════════════════════
+// 2. 分类与事件工具
+// ═══════════════════════════════════════════════════════════════════════
 
 function bindOpen(el, ev, state) {
   let timer = null;
@@ -310,6 +330,10 @@ function sortRows(items, state) {
   return items.slice().sort((a, b) => Number(a.ev.start_ts) - Number(b.ev.start_ts) || String(a.ev.summary).localeCompare(String(b.ev.summary)));
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// 3. 刻度与视口
+// ═══════════════════════════════════════════════════════════════════════
+
 function makeScale(range, view, trackW) {
   const scale = h("div", "gantt-scale");
   scale.style.width = `${trackW}px`;
@@ -348,34 +372,12 @@ function makeScale(range, view, trackW) {
   return scale;
 }
 
-function renderGantt(state, expanded) {
-  const root = h("div", "gantt-root");
-  const range = spanOf(state);
-  const totalDays = Math.max(1, diffDays(range.start, range.end));
-  const trackW = Math.ceil(totalDays * range.pxPerDay);
-  const labelW = state.narrow ? 104 : (expanded ? 168 : 128);
+// ── 渲染分区 ──────────────────────────────────────────────────────────
+// renderGantt 只负责组装；下面每个函数管一块，改一块不用读整段。
 
-  const inView = viewportEventsOf(state.data?.events ?? [], range);
-  const visibleItems = inView.filter(({ ev }) => !state.hidden.has(categoryOf(ev).id));
-  const rows = sortRows(visibleItems, state);
-
-  // 滚动锚点由 state.scrollAnchor 统一维护，确保多次重绘（如加载中 → 加载完成）不丢滚动位置
-  const applyScroll = (scroll) => {
-    if (!scroll || !scroll.isConnected) return;
-    const anchor = state.scrollAnchor;
-    if (anchor) {
-      const targetDays = (anchor.dateMs - range.start.getTime()) / DAY_MS;
-      const rawX = targetDays * range.pxPerDay;
-      const targetX = anchor.type === "center"
-        ? Math.max(0, rawX - scroll.clientWidth / 3)
-        : Math.max(0, rawX);
-      const maxX = Math.max(0, scroll.scrollWidth - scroll.clientWidth);
-      scroll.scrollLeft = Math.min(maxX, targetX);
-    }
-    scroll.scrollTop = state.scrollTop || 0;
-  };
-
-  // 工具条：视图切换 + 日期导航 + 缩放 + 新建 + 排序 + 刷新
+// 工具条：视图切换 + 日期导航 + 缩放 + 新建 + 排序 + 刷新。
+// 返回 { bar, dateInput }，dateInput 供滚动续载时回写焦点日期。
+function buildToolbar(state, range, rows) {
   const bar = h("div", "gantt-toolbar");
   const views = h("div", "gantt-seg");
   for (const v of ["day", "week", "month"]) {
@@ -434,18 +436,21 @@ function renderGantt(state, expanded) {
     btn("gantt-btn", "刷新", () => state.actions.refresh(), { disabled: state.loading ? "disabled" : null }),
     h("span", `gantt-count${state.loading ? " is-loading" : ""}`, countText),
   );
-  root.append(bar);
+  return { bar, dateInput };
+}
 
-  if (state.showForm) root.append(renderForm(state, state.editing, range));
-  if (state.notice) {
+// 一条可点击关闭的提示条。
+function buildNotice(state) {
     const noticeEl = h("div", `gantt-notice${state.notice.bad ? " is-bad" : ""}`, state.notice.text);
     noticeEl.title = "点击关闭提示";
     noticeEl.style.cursor = "pointer";
     noticeEl.addEventListener("click", () => { state.notice = null; state.draw(); });
-    root.append(noticeEl);
-  }
+  return noticeEl;
+}
 
-  // 图例（仅统计当前视口内的事件，同时保留已被隐藏的分类以便恢复）
+// 图例：只统计当前视口内事件，保留已隐藏分类以便恢复；末尾带「＋」管理入口。
+// 无内容时返回 null。
+function buildLegend(state, inView) {
   const legend = h("div", "gantt-legend");
   const counts = new Map();
   for (const { ev } of inView) {
@@ -471,12 +476,12 @@ function renderGantt(state, expanded) {
   legend.append(btn("gantt-chip gantt-cat-add", "＋", () => {
     state.showCatMgr = true; state.draw();
   }, { "aria-label": "管理分类", title: "新建 / 编辑分类" }));
-  if (legend.childElementCount) {
-    root.append(legend);
-    root.append(h("div", "gantt-legend-key", "圆点=日历归属 · 条底色=分类"));
-  }
+  if (!legend.childElementCount) return null;
+  return { legend, key: h("div", "gantt-legend-key", "圆点=日历归属 · 条底色=分类") };
+}
 
-  // 横向滚动容器
+// 时间轴主体：刻度头 + 每事件一行（标题列 sticky，条按视口裁剪）。返回滚动容器。
+function buildTimeline(state, rows, range, trackW, labelW) {
   const scroll = h("div", "gantt-scroll");
   state.scrollEl = scroll;
   state.curPxPerDay = range.pxPerDay;
@@ -577,9 +582,27 @@ function renderGantt(state, expanded) {
   }
   inner.append(body);
   scroll.append(inner);
-  root.append(scroll);
+  return scroll;
+}
 
-  // 自绘横向滚动条
+// 横向滚动：自绘常驻滚动条 + 边缘续载 + 滚动位置锚定。
+function attachScrollController(state, root, scroll, range, dateInput) {
+  // 滚动锚点由 state.scrollAnchor 统一维护，多次重绘（加载中 → 加载完成）不丢位置
+  const applyScroll = (scrollEl) => {
+    if (!scrollEl || !scrollEl.isConnected) return;
+    const anchor = state.scrollAnchor;
+    if (anchor) {
+      const targetDays = (anchor.dateMs - range.start.getTime()) / DAY_MS;
+      const rawX = targetDays * range.pxPerDay;
+      const targetX = anchor.type === "center"
+        ? Math.max(0, rawX - scrollEl.clientWidth / 3)
+        : Math.max(0, rawX);
+      const maxX = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+      scrollEl.scrollLeft = Math.min(maxX, targetX);
+    }
+    scrollEl.scrollTop = state.scrollTop || 0;
+  };
+
   const hbar = h("div", "gantt-hscroll");
   const hthumb = h("div", "gantt-hthumb");
   hbar.append(hthumb);
@@ -685,33 +708,45 @@ function renderGantt(state, expanded) {
       requestAnimationFrame(() => { programmaticScroll = false; });
     });
   };
+}
 
+// ═══════════════════════════════════════════════════════════════════════
+// 4. 甘特图渲染
+// ═══════════════════════════════════════════════════════════════════════
+
+function renderGantt(state, expanded) {
+  const root = h("div", "gantt-root");
+  const range = spanOf(state);
+  const totalDays = Math.max(1, diffDays(range.start, range.end));
+  const trackW = Math.ceil(totalDays * range.pxPerDay);
+  const labelW = state.narrow ? 104 : (expanded ? 168 : 128);
+
+  const inView = viewportEventsOf(state.data?.events ?? [], range);
+  const visibleItems = inView.filter(({ ev }) => !state.hidden.has(categoryOf(ev).id));
+  const rows = sortRows(visibleItems, state);
+
+  const { bar, dateInput } = buildToolbar(state, range, rows);
+  root.append(bar);
+  if (state.showForm) root.append(renderForm(state, state.editing, range));
+  if (state.notice) root.append(buildNotice(state));
+  const legendParts = buildLegend(state, inView);
+  if (legendParts) root.append(legendParts.legend, legendParts.key);
+  const scroll = buildTimeline(state, rows, range, trackW, labelW);
+  root.append(scroll);
+  attachScrollController(state, root, scroll, range, dateInput);
   return root;
 }
 
-function renderForm(state, editEv, range) {
-  const editing = !!editEv;
-  const form = h("form", "gantt-form");
-  const title = document.createElement("input");
-  title.type = "text"; title.className = "gantt-input"; title.placeholder = "日程标题";
-  title.required = true; title.maxLength = 200;
-  if (editing) title.value = String(editEv.summary || "");
+// 表单初始值：编辑时按事件回填，新建时落在当前视口内的今天（否则用焦点日）。
+// ═══════════════════════════════════════════════════════════════════════
+// 5. 表单（新建 / 编辑）
+// ═══════════════════════════════════════════════════════════════════════
 
-  const calSel = document.createElement("select");
-  calSel.className = "gantt-input";
-  for (const c of state.data?.calendars ?? []) {
-    if (String(c.id).endsWith("@builtin")) continue;
-    const o = document.createElement("option");
-    o.value = c.id; o.textContent = c.name;
-    if (editing ? c.id === editEv.calendar_id : c.primary) o.selected = true;
-    calSel.append(o);
-  }
-  if (editing) calSel.disabled = true;
-
+function formInitialValues(state, editEv, range) {
   const today = bjToday();
   const defaultDay = (today >= range.start && today < range.end) ? isoDay(today) : state.focusDate;
   let initStart = defaultDay, initEnd = defaultDay, initTS = "09:00", initTE = "10:00";
-  if (editing) {
+  if (editEv) {
     if (editEv.all_day) {
       initStart = dayKey(editEv.start);
       const e = dateOf(editEv.end);
@@ -722,23 +757,11 @@ function renderForm(state, editEv, range) {
       if (e) { initEnd = `${e.y}-${pad2(e.mo + 1)}-${pad2(e.d)}`; initTE = `${pad2(e.h)}:${pad2(e.mi)}`; }
     }
   }
-  const startDate = document.createElement("input");
-  startDate.type = "date"; startDate.className = "gantt-input"; startDate.value = initStart;
-  const allDay = document.createElement("input");
-  allDay.type = "checkbox";
-  if (editing) allDay.checked = !!editEv.all_day;
-  const timeStart = document.createElement("input");
-  timeStart.type = "time"; timeStart.className = "gantt-input"; timeStart.value = initTS;
-  const timeEnd = document.createElement("input");
-  timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.value = initTE;
-  const endDate = document.createElement("input");
-  endDate.type = "date"; endDate.className = "gantt-input"; endDate.value = initEnd;
+  return { initStart, initEnd, initTS, initTE };
+}
 
-  const locInput = document.createElement("input");
-  locInput.type = "text"; locInput.className = "gantt-input"; locInput.placeholder = "地点（可选）";
-  locInput.maxLength = 200;
-  if (editing && editEv.location) locInput.value = String(editEv.location);
-
+// 分类下拉（含「＋ 新建分类…」）+ 配套的新分类名输入行。
+function buildCategoryPicker(state, editEv) {
   const catSel = document.createElement("select");
   catSel.className = "gantt-input";
   const noneOpt = document.createElement("option"); noneOpt.value = "none"; noneOpt.textContent = "无分类";
@@ -764,10 +787,99 @@ function renderForm(state, editEv, range) {
   ]);
   newCatRow.style.display = "none";
   catSel.addEventListener("change", () => { newCatRow.style.display = catSel.value === "__new__" ? "flex" : "none"; });
-  if (editing) {
+  if (editEv) {
     const cur = categoryOf(editEv);
     fillCatOptions(allCategories().some((r) => r.id === cur.id) ? cur.id : "none");
   }
+  return { catSel, newCatRow };
+}
+
+// 提交表单：解析新分类 → 组 payload → create/update → 跳到目标日期。
+async function submitEventForm(state, editEv, f) {
+  const summary = f.title.value.trim();
+  if (!summary) { f.title.focus(); return; }
+  let category = f.catSel.value;
+  if (category === "__new__") {
+    const nameInp = f.newCatRow.querySelector(".gantt-cat-name");
+    const name = (nameInp?.value || "").trim();
+    if (!name) {
+      state.notice = { text: "请填写新分类名称", bad: true };
+      if (nameInp) nameInp.focus();
+      state.draw();
+      return;
+    }
+    const created = newCustomCat(name);
+    if (!created) return;
+    category = created.id;
+  }
+  const payload = {
+    summary,
+    calendar_id: f.calSel.value,
+    all_day: f.allDay.checked,
+    category,
+    location: f.locInput.value.trim(),
+    start: f.allDay.checked ? f.startDate.value : `${f.startDate.value}T${f.timeStart.value}`,
+    end: (f.endDate.value || f.startDate.value) + (f.allDay.checked ? "" : `T${f.timeEnd.value}`),
+  };
+  const submitBtn = f.form.querySelector(".gantt-submit");
+  if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = editEv ? "保存中…" : "添加中…"; }
+  try {
+    if (editEv) {
+      await state.actions.update({ ...payload, event_id: editEv.id });
+    } else {
+      await state.actions.create(payload);
+    }
+    const targetDay = f.startDate.value;
+    state.showForm = false;
+    state.editing = null;
+    state.notice = { text: editEv ? `已修改「${summary}」` : `已添加「${summary}」`, bad: false };
+    // 新建或改期到其他年份（如 2030）时直接切到目标日期并强制刷新该视口
+    state.actions.jumpTo(targetDay, { force: true });
+  } catch (err) {
+    state.notice = { text: `${editEv ? "修改" : "添加"}失败：${String(err?.message || err)}`, bad: true };
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = editEv ? "保存修改" : "添加"; }
+    state.draw();
+  }
+}
+
+function renderForm(state, editEv, range) {
+  const editing = !!editEv;
+  const form = h("form", "gantt-form");
+  const title = document.createElement("input");
+  title.type = "text"; title.className = "gantt-input"; title.placeholder = "日程标题";
+  title.required = true; title.maxLength = 200;
+  if (editing) title.value = String(editEv.summary || "");
+
+  const calSel = document.createElement("select");
+  calSel.className = "gantt-input";
+  for (const c of state.data?.calendars ?? []) {
+    if (String(c.id).endsWith("@builtin")) continue;
+    const o = document.createElement("option");
+    o.value = c.id; o.textContent = c.name;
+    if (editing ? c.id === editEv.calendar_id : c.primary) o.selected = true;
+    calSel.append(o);
+  }
+  if (editing) calSel.disabled = true;
+
+  const { initStart, initEnd, initTS, initTE } = formInitialValues(state, editEv, range);
+  const startDate = document.createElement("input");
+  startDate.type = "date"; startDate.className = "gantt-input"; startDate.value = initStart;
+  const allDay = document.createElement("input");
+  allDay.type = "checkbox";
+  if (editing) allDay.checked = !!editEv.all_day;
+  const timeStart = document.createElement("input");
+  timeStart.type = "time"; timeStart.className = "gantt-input"; timeStart.value = initTS;
+  const timeEnd = document.createElement("input");
+  timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.value = initTE;
+  const endDate = document.createElement("input");
+  endDate.type = "date"; endDate.className = "gantt-input"; endDate.value = initEnd;
+
+  const locInput = document.createElement("input");
+  locInput.type = "text"; locInput.className = "gantt-input"; locInput.placeholder = "地点（可选）";
+  locInput.maxLength = 200;
+  if (editing && editEv.location) locInput.value = String(editEv.location);
+
+  const { catSel, newCatRow } = buildCategoryPicker(state, editEv);
 
   const startRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始日"), startDate]);
   const timeRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始"), timeStart, h("label", "gantt-fl", "结束"), timeEnd]);
@@ -781,6 +893,7 @@ function renderForm(state, editEv, range) {
   allDay.addEventListener("change", syncAllDay);
   syncAllDay();
 
+  const fields = { form, title, calSel, allDay, startDate, timeStart, timeEnd, endDate, locInput, catSel, newCatRow };
   form.append(
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "标题"), title]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "日历"), calSel]),
@@ -793,59 +906,17 @@ function renderForm(state, editEv, range) {
     newCatRow,
     h("div", "gantt-form-actions", null, [
       btn("gantt-btn", "取消", () => { state.showForm = false; state.editing = null; state.notice = null; state.draw(); }),
-      btn("gantt-btn gantt-submit", editing ? "保存修改" : "添加", () => submit()),
+      btn("gantt-btn gantt-submit", editing ? "保存修改" : "添加", () => submitEventForm(state, editEv, fields)),
     ]),
   );
 
-  async function submit() {
-    const summary = title.value.trim();
-    if (!summary) { title.focus(); return; }
-    let category = catSel.value;
-    if (category === "__new__") {
-      const nameInp = newCatRow.querySelector(".gantt-cat-name");
-      const name = (nameInp?.value || "").trim();
-      if (!name) {
-        state.notice = { text: "请填写新分类名称", bad: true };
-        if (nameInp) nameInp.focus();
-        state.draw();
-        return;
-      }
-      const created = newCustomCat(name);
-      if (!created) return;
-      category = created.id;
-    }
-    const payload = {
-      summary,
-      calendar_id: calSel.value,
-      all_day: allDay.checked,
-      category,
-      location: locInput.value.trim(),
-      start: allDay.checked ? startDate.value : `${startDate.value}T${timeStart.value}`,
-      end: (endDate.value || startDate.value) + (allDay.checked ? "" : `T${timeEnd.value}`),
-    };
-    const submitBtn = form.querySelector(".gantt-submit");
-    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = editing ? "保存中…" : "添加中…"; }
-    try {
-      if (editing) {
-        await state.actions.update({ ...payload, event_id: editEv.id });
-      } else {
-        await state.actions.create(payload);
-      }
-      const targetDay = startDate.value;
-      state.showForm = false;
-      state.editing = null;
-      state.notice = { text: editing ? `已修改「${summary}」` : `已添加「${summary}」`, bad: false };
-      // 新建或改期到其他年份（如 2030）时直接切到目标日期并强制刷新该视口
-      state.actions.jumpTo(targetDay, { force: true });
-    } catch (err) {
-      state.notice = { text: `${editing ? "修改" : "添加"}失败：${String(err?.message || err)}`, bad: true };
-      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = editing ? "保存修改" : "添加"; }
-      state.draw();
-    }
-  }
-  form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+  form.addEventListener("submit", (e) => { e.preventDefault(); submitEventForm(state, editEv, fields); });
   return form;
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// 6. 日程详情弹窗
+// ═══════════════════════════════════════════════════════════════════════
 
 function renderPopover(ev, state, close) {
   const box = h("div", "gantt-popover");
@@ -901,6 +972,10 @@ function renderPopover(ev, state, close) {
 }
 
 // 颜色选择器：一排色块，点选高亮，返回 { el, value() }。
+// ═══════════════════════════════════════════════════════════════════════
+// 7. 分类管理弹窗
+// ═══════════════════════════════════════════════════════════════════════
+
 function colorPicker(current, onChange) {
   const wrap = h("div", "gantt-color-picker");
   let picked = current;
@@ -968,29 +1043,26 @@ function renderCatManager(state) {
   return box;
 }
 
-function mount(host, context) {
-  const isCompact = () => typeof context.panel?.size === "function"
-    ? context.panel.size() === "compact"
-    : context.panel?.size === "compact";
-  const isNarrow = () => isCompact() || (typeof window !== "undefined" && window.innerWidth < 600);
+// 手机端宿主抽屉默认 compact 半屏；甘特图需要高度，挂载时自动拉高一次（走宿主状态机）。
+// 只点当前面板所在抽屉的「拉高」按钮，不碰别的面板。
+// ═══════════════════════════════════════════════════════════════════════
+// 8. 挂载与生命周期
+// ═══════════════════════════════════════════════════════════════════════
 
-  let alive = true;
-  let reqSeq = 0;
+function expandMobileDrawer(host) {
+  if (typeof window === "undefined" || window.innerWidth >= 600) return;
+  try {
+    const drawer = host && host.closest ? host.closest(".sidebar-panels") : null;
+    const grab = drawer && drawer.querySelector('.sidebar-panels__grab[aria-label="拉高"]');
+    if (drawer && drawer.getAttribute("data-size") === "compact" && grab) grab.click();
+  } catch {}
+}
 
-  // 手机端宿主抽屉默认是 compact 半屏；甘特图需要高度，挂载时自动拉高一次（走宿主自己的状态机）。
-  // 只点当前面板所在抽屉的「拉高」按钮，不碰别的面板。
-  if (typeof window !== "undefined" && (window.innerWidth < 600)) {
-    try {
-      const drawer = host && host.closest ? host.closest(".sidebar-panels") : null;
-      const grab = drawer && drawer.querySelector('.sidebar-panels__grab[aria-label="拉高"]');
-      if (drawer && drawer.getAttribute("data-size") === "compact" && grab) grab.click();
-    } catch {}
-  }
-
+// 面板的初始状态（从 localStorage 恢复视图/缩放/排序等偏好）。
+function createInitialState(host, isNarrow) {
   const initialFocus = mem?.focusDate ?? isoDay(bjToday());
   const initialFocusDt = dateOf(initialFocus) || bjToday();
-
-  const state = {
+  return {
     narrow: isNarrow(),
     viewportW: (host && host.clientWidth) || 0, // 面板可视宽度，决定视口跨度与翻页步长
     data: mem?.data ?? null,
@@ -1017,6 +1089,115 @@ function mount(host, context) {
     draw: () => {},
     actions: {},
   };
+}
+
+// 面板尺寸变化：window resize + ResizeObserver（宿主展开侧栏时不触发 resize）。
+// 返回取消监听的函数。
+function watchPanelSize(host, state, isNarrow) {
+  let resizeTimer = null;
+  const onResize = () => {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const w = (host && host.clientWidth) || 0;
+      const prev = state.viewportW || 0;
+      const widthChanged = w > 0 && Math.abs(w - prev) > Math.max(24, prev * 0.12);
+      if (isNarrow() !== state.narrow || widthChanged) state.draw();
+    }, 120);
+  };
+  if (typeof window !== "undefined") window.addEventListener("resize", onResize);
+
+  let widthObserver = null;
+  if (typeof ResizeObserver !== "undefined") {
+    widthObserver = new ResizeObserver(() => {
+      const w = (host && host.clientWidth) || 0;
+      const prev = state.viewportW || 0;
+      if (w > 0 && Math.abs(w - prev) > Math.max(24, prev * 0.12)) state.draw();
+    });
+    widthObserver.observe(host);
+  }
+
+  return () => {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    if (typeof window !== "undefined") window.removeEventListener("resize", onResize);
+    if (widthObserver) widthObserver.disconnect();
+  };
+}
+
+// 面板动作集合：导航、排序、增删改都走这里，便于渲染层只关心调用。
+function buildActions(state, { ensureWindowCovers, query }) {
+  return {
+    refresh: () => ensureWindowCovers(true),
+    setView: (v) => {
+      state.view = v;
+      writeView(v);
+      const dt = dateOf(state.focusDate) || bjToday();
+      state.scrollAnchor = { type: "center", dateMs: dt.getTime() };
+      ensureWindowCovers(false, { silentDraw: true });
+      state.draw();
+    },
+    jumpTo: (targetIso, { force = false } = {}) => {
+      const parsed = dateOf(targetIso);
+      if (!parsed) return;
+      const dayStr = isoDay(parsed);
+      state.focusDate = dayStr;
+      state.scrollAnchor = { type: "center", dateMs: parsed.getTime() };
+      state.scrollTop = 0;
+      if (mem) mem.focusDate = dayStr;
+      ensureWindowCovers(force, { silentDraw: true });
+      state.draw();
+    },
+    goToday: () => {
+      state.actions.jumpTo(isoDay(bjToday()));
+    },
+    step: (dir) => {
+      const cur = dateOf(state.focusDate) || bjToday();
+      state.actions.jumpTo(isoDay(addDays(cur, dir * stepDaysOf(state))));
+    },
+    slideViewport: (dir) => {
+      // 与 step 同一套步长，避免滚到边缘和点箭头手感不一致
+      const cur = dateOf(state.focusDate) || bjToday();
+      state.focusDate = isoDay(addDays(cur, dir * stepDaysOf(state)));
+      if (mem) mem.focusDate = state.focusDate;
+      ensureWindowCovers(false, { silentDraw: true });
+      state.draw();
+    },
+    move: (from, to) => {
+      const range = spanOf(state);
+      const visible = sortRows(
+        viewportEventsOf(state.data?.events ?? [], range).filter(({ ev }) => !state.hidden.has(categoryOf(ev).id)),
+        state,
+      ).map((r) => evKey(r.ev));
+      for (const key of visible) if (!state.order.includes(key)) state.order.push(key);
+      const without = state.order.filter((k) => k !== from);
+      const at = without.indexOf(to);
+      without.splice(at < 0 ? without.length : at, 0, from);
+      state.order = without;
+      writeOrder(state.order);
+      state.draw();
+    },
+    select: (ev) => { state.selected = ev; state.draw(); },
+    edit: (ev) => {
+      if (isBuiltinEvent(ev)) { state.selected = ev; state.draw(); return; }
+      state.editing = ev; state.selected = null; state.showForm = true; state.notice = null; state.draw();
+    },
+    create: (payload) => query("create", payload, { cache: "none" }),
+    update: (payload) => query("update", payload, { cache: "none" }),
+    delete: (payload) => query("delete", payload, { cache: "none" }),
+  };
+}
+
+function mount(host, context) {
+  const isCompact = () => typeof context.panel?.size === "function"
+    ? context.panel.size() === "compact"
+    : context.panel?.size === "compact";
+  const isNarrow = () => isCompact() || (typeof window !== "undefined" && window.innerWidth < 600);
+
+  let alive = true;
+  let reqSeq = 0;
+
+  expandMobileDrawer(host);
+
+  const state = createInitialState(host, isNarrow);
 
   function windowCovered(startIso, endIso) {
     return !!(
@@ -1077,65 +1258,7 @@ function mount(host, context) {
     return false;
   }
 
-  state.actions = {
-    refresh: () => ensureWindowCovers(true),
-    setView: (v) => {
-      state.view = v;
-      writeView(v);
-      const dt = dateOf(state.focusDate) || bjToday();
-      state.scrollAnchor = { type: "center", dateMs: dt.getTime() };
-      ensureWindowCovers(false, { silentDraw: true });
-      state.draw();
-    },
-    jumpTo: (targetIso, { force = false } = {}) => {
-      const parsed = dateOf(targetIso);
-      if (!parsed) return;
-      const dayStr = isoDay(parsed);
-      state.focusDate = dayStr;
-      state.scrollAnchor = { type: "center", dateMs: parsed.getTime() };
-      state.scrollTop = 0;
-      if (mem) mem.focusDate = dayStr;
-      ensureWindowCovers(force, { silentDraw: true });
-      state.draw();
-    },
-    goToday: () => {
-      state.actions.jumpTo(isoDay(bjToday()));
-    },
-    step: (dir) => {
-      const cur = dateOf(state.focusDate) || bjToday();
-      state.actions.jumpTo(isoDay(addDays(cur, dir * stepDaysOf(state))));
-    },
-    slideViewport: (dir) => {
-      // 与 step 同一套步长，避免滚到边缘和点箭头手感不一致
-      const cur = dateOf(state.focusDate) || bjToday();
-      state.focusDate = isoDay(addDays(cur, dir * stepDaysOf(state)));
-      if (mem) mem.focusDate = state.focusDate;
-      ensureWindowCovers(false, { silentDraw: true });
-      state.draw();
-    },
-    move: (from, to) => {
-      const range = spanOf(state);
-      const visible = sortRows(
-        viewportEventsOf(state.data?.events ?? [], range).filter(({ ev }) => !state.hidden.has(categoryOf(ev).id)),
-        state,
-      ).map((r) => evKey(r.ev));
-      for (const key of visible) if (!state.order.includes(key)) state.order.push(key);
-      const without = state.order.filter((k) => k !== from);
-      const at = without.indexOf(to);
-      without.splice(at < 0 ? without.length : at, 0, from);
-      state.order = without;
-      writeOrder(state.order);
-      state.draw();
-    },
-    select: (ev) => { state.selected = ev; state.draw(); },
-    edit: (ev) => {
-      if (isBuiltinEvent(ev)) { state.selected = ev; state.draw(); return; }
-      state.editing = ev; state.selected = null; state.showForm = true; state.notice = null; state.draw();
-    },
-    create: (payload) => context.query("create", payload, { cache: "none" }),
-    update: (payload) => context.query("update", payload, { cache: "none" }),
-    delete: (payload) => context.query("delete", payload, { cache: "none" }),
-  };
+  state.actions = buildActions(state, { ensureWindowCovers, query: context.query });
 
   let ensureTimer = null;
 
@@ -1180,28 +1303,7 @@ function mount(host, context) {
   }
   state.draw = draw;
 
-  let resizeTimer = null;
-  const onResize = () => {
-    if (resizeTimer) clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      const w = (host && host.clientWidth) || 0;
-      const prev = state.viewportW || 0;
-      const widthChanged = w > 0 && Math.abs(w - prev) > Math.max(24, prev * 0.12);
-      if (isNarrow() !== state.narrow || widthChanged) state.draw();
-    }, 120);
-  };
-  if (typeof window !== "undefined") window.addEventListener("resize", onResize);
-  // 面板宽度变化（如点“展开”把侧栏拉宽）不一定触发 window resize，也不保证有 invalidate；
-  // 用 ResizeObserver 盯宿主宽度，明显变化时重算视口并补拉。
-  let widthObserver = null;
-  if (typeof ResizeObserver !== "undefined") {
-    widthObserver = new ResizeObserver(() => {
-      const w = (host && host.clientWidth) || 0;
-      const prev = state.viewportW || 0;
-      if (w > 0 && Math.abs(w - prev) > Math.max(24, prev * 0.12)) state.draw();
-    });
-    widthObserver.observe(host);
-  }
+  const stopWatchingSize = watchPanelSize(host, state, isNarrow);
   const stops = [
     context.onInvalidate(draw),
     context.onShown(() => load(false)),
@@ -1210,14 +1312,16 @@ function mount(host, context) {
   draw();
   return () => {
     alive = false;
-    if (resizeTimer) clearTimeout(resizeTimer);
     if (ensureTimer) clearTimeout(ensureTimer);
     for (const s of stops) s();
-    if (widthObserver) widthObserver.disconnect();
-    if (typeof window !== "undefined") window.removeEventListener("resize", onResize);
+    stopWatchingSize();
     host.replaceChildren();
   };
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// 9. 面板定义
+// ═══════════════════════════════════════════════════════════════════════
 
 const panel = {
   label: "甘特图",
