@@ -263,6 +263,7 @@
 .gantt-popover {
   position: sticky;
   bottom: 0;
+  z-index: 10; /* 高于左列 sticky 的 z-index:4，避免标题列盖住弹窗内容 */
   margin-top: 6px;
   padding: 8px 10px;
   border: 1px solid var(--ak-rule-default);
