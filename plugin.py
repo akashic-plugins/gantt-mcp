@@ -57,6 +57,25 @@ CN_HOLIDAYS_2027 = (
 CN_HOLIDAY_CAL_ID = "cn-holiday@builtin"
 CN_HOLIDAY_CAL_NAME = "中国节假日"
 
+# Google 官方「中国节假日」日历：算法生成、覆盖任意年份，可按 ID 直接读，无需订阅。
+CN_HOLIDAY_CAL_SOURCE = "zh-cn.china#holiday@group.v.calendar.google.com"
+
+# 只保留真正放假的节日（滤掉植树节/七夕/教师节/圣诞这类纪念日）。
+# 按顺序匹配，更具体的放前面；值 = 横条上显示的名称（与内置官方数据同一套叫法）。
+CN_HOLIDAY_LABEL_RULES = (
+    ("黄金周 (国庆节)", "国庆节"),
+    ("国庆", "国庆节"),
+    ("黄金周", "春节"),          # 裸「黄金周」只出现在春节
+    ("Spring Festival", "春节"),  # 春节最后一天有时是英文名
+    ("除夕", "春节"),
+    ("春节", "春节"),
+    ("元旦", "元旦"),
+    ("清明", "清明节"),
+    ("劳动节", "劳动节"),
+    ("端午", "端午节"),
+    ("中秋", "中秋节"),
+)
+
 _EXPLICIT_CAT = re.compile(r"\[category:([^\]]+)\]")
 _TOKEN_LOCK = threading.Lock()
 _MEMORY_TOKENS: dict[Path, tuple[str, datetime]] = {}
@@ -281,6 +300,97 @@ def _builtin_holidays(start: date, end: date, tz) -> list[dict[str, object]]:
     return out
 
 
+def _official_holiday_days() -> set[date]:
+    """内置官方放假安排覆盖的日期，用于覆盖 Google 的粗粒度数据。"""
+    days: set[date] = set()
+    for _, s_raw, e_raw in CN_HOLIDAYS_2027:
+        day = date.fromisoformat(s_raw)
+        last = date.fromisoformat(e_raw)
+        while day <= last:
+            days.add(day)
+            day += timedelta(days=1)
+    return days
+
+
+def _holiday_label(summary: str) -> str | None:
+    for token, label in CN_HOLIDAY_LABEL_RULES:
+        if token in summary:
+            return label
+    return None
+
+
+def _fetch_holiday_items(headers: dict[str, str], start: date, end: date) -> list[object]:
+    """读 Google 官方中国节假日日历在该窗口内的事件。"""
+    params = {
+        "timeMin": datetime(start.year, start.month, start.day, tzinfo=BEIJING).isoformat(),
+        "timeMax": datetime(end.year, end.month, end.day, tzinfo=BEIJING).isoformat(),
+        "singleEvents": "true",
+        "orderBy": "startTime",
+        "maxResults": "2500",
+    }
+    url = f"{CALENDAR_API}/calendars/{quote(CN_HOLIDAY_CAL_SOURCE, safe='')}/events?{urlencode(params)}"
+    payload = _http_json(url, headers=headers)
+    return list(payload.get("items") or [])
+
+
+def _google_holidays(items: list[object], start: date, end: date, tz,
+                     skip: set[date]) -> list[dict[str, object]]:
+    """把 Google 节假日按名称归类、合并连续天，生成与 _normalize 同形状的事件。
+
+    - 只留 CN_HOLIDAY_LABEL_RULES 能识别的节日，纪念日（植树节/七夕等）直接丢。
+    - 连续的天合并成一段（如春节 2/5~2/13 画一根条；中秋落在国庆里就并成一根条并列标注）。
+    - skip 里的日期（官方已公布、范围更准）跳过，避免和内置数据重复。
+    """
+    days: dict[date, str] = {}
+    for raw in items:
+        if not isinstance(raw, Mapping):
+            continue
+        label = _holiday_label(str(raw.get("summary") or ""))
+        if label is None:
+            continue
+        raw_start = raw.get("start") or {}
+        raw_day = str(raw_start.get("date") or str(raw_start.get("dateTime") or "")[:10])
+        try:
+            day = date.fromisoformat(raw_day[:10])
+        except ValueError:
+            continue
+        if day in skip or day < start or day >= end:
+            continue
+        days.setdefault(day, label)
+
+    # 按日期连续性分段：相邻天并成一段，若段内混了不同节日（如中秋落在国庆假期里）就并列标注。
+    segs: list[list[object]] = []  # [start, end_exclusive, [labels]]
+    for day in sorted(days):
+        label = days[day]
+        if segs and segs[-1][1] == day:
+            segs[-1][1] = day + timedelta(days=1)
+            if label not in segs[-1][2]:
+                segs[-1][2].append(label)
+        else:
+            segs.append([day, day + timedelta(days=1), [label]])
+
+    out: list[dict[str, object]] = []
+    for seg_start, seg_end, seg_labels in segs:
+        name = f"{'、'.join(seg_labels)}·{seg_start.year}"
+        out.append({
+            "id": f"{CN_HOLIDAY_CAL_ID}:{name}:{seg_start.isoformat()}",
+            "calendar_id": CN_HOLIDAY_CAL_ID,
+            "calendar_name": CN_HOLIDAY_CAL_NAME,
+            "color": "orange",
+            "summary": name,
+            "location": "",
+            "description": "来自 Google 中国节假日日历（算法生成，可能不含调休拼假）",
+            "html_link": "",
+            "all_day": True,
+            "start": seg_start.isoformat(),
+            "end": seg_end.isoformat(),
+            "start_ts": datetime(seg_start.year, seg_start.month, seg_start.day, tzinfo=tz).timestamp(),
+            "end_ts": datetime(seg_end.year, seg_end.month, seg_end.day, tzinfo=tz).timestamp(),
+            "explicit_category": "",
+        })
+    return out
+
+
 # ---- 视口窗口快照（多窗口有限缓存） ----------------------------------------
 
 @dataclass
@@ -442,8 +552,16 @@ class GanttSource:
                 if not page_token:
                     break
 
-        # 注入落在 [start, end) 范围内的内置中国节假日（虚拟日历，不动用户 Google 数据）
-        events.extend(_builtin_holidays(start, end, tz))
+        # 中国节假日：先取 Google 官方日历（覆盖任意年份），再用已公布年份的官方安排覆盖
+        holiday_events = _builtin_holidays(start, end, tz)
+        try:
+            items = _fetch_holiday_items(headers, start, end)
+            holiday_events.extend(
+                _google_holidays(items, start, end, tz, _official_holiday_days())
+            )
+        except Exception:
+            pass  # 读不到外部日历就只用内置数据，不影响面板
+        events.extend(holiday_events)
         calendars.append({
             "id": CN_HOLIDAY_CAL_ID,
             "name": CN_HOLIDAY_CAL_NAME,

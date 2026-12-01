@@ -104,6 +104,8 @@ class GanttBackendTests(unittest.TestCase):
         seen_ranges: list[tuple[str, str]] = []
 
         def fake_http(url: str, **kwargs):
+            if "zh-cn.china" in url:
+                return {"items": []}
             if url.endswith("/calendarList"):
                 return {"items": [{"id": "primary@example.com", "summary": "主日历", "primary": True}]}
             if "/events?" in url:
@@ -155,6 +157,8 @@ class GanttBackendTests(unittest.TestCase):
         source = plugin.GanttSource()
 
         def fake_http(url: str, **kwargs):
+            if "zh-cn.china" in url:
+                return {"items": []}
             if url.endswith("/calendarList"):
                 return {"items": []}
             return {"items": []}
@@ -176,6 +180,8 @@ class GanttBackendTests(unittest.TestCase):
         barrier = threading.Barrier(2)
 
         def fake_http(url: str, **kwargs):
+            if "zh-cn.china" in url:
+                return {"items": []}
             if url.endswith("/calendarList"):
                 return {"items": [{"id": "primary", "summary": "主", "primary": True}]}
             barrier.wait(timeout=3)
@@ -275,6 +281,8 @@ class GanttBackendTests(unittest.TestCase):
         source = plugin.GanttSource()
 
         def fake_http(url: str, **kwargs):
+            if "zh-cn.china" in url:
+                return {"items": []}
             if url.endswith("/calendarList"):
                 return {"items": []}
             return {"items": []}
@@ -312,6 +320,8 @@ class GanttBackendTests(unittest.TestCase):
         fetch_count = 0
 
         def fake_http(url: str, *, method: str = "GET", body=None, **kwargs):
+            if "zh-cn.china" in url:
+                return {"items": []}
             nonlocal fetch_count
             if method in ("POST", "PATCH"):
                 posted.append((method, json.loads(body.decode("utf-8"))))
@@ -355,6 +365,48 @@ class GanttBackendTests(unittest.TestCase):
         self.assertEqual(posted[0][1]["end"], {"date": "2030-05-12"})
         self.assertEqual(posted[0][1]["location"], "A101")
 
+
+    def test_google_holidays_are_overridden_by_official_table(self) -> None:
+        from datetime import date
+
+        items = [
+            {"summary": "除夕", "start": {"date": "2027-02-05"}},
+            {"summary": "春节", "start": {"date": "2027-02-06"}},
+            {"summary": "黄金周", "start": {"date": "2027-02-07"}},
+            {"summary": "国庆节", "start": {"date": "2027-10-01"}},
+        ]
+        out = plugin._google_holidays(
+            items, date(2027, 1, 1), date(2028, 1, 1), plugin.BEIJING,
+            plugin._official_holiday_days(),
+        )
+        # 2027 已由内置官方安排覆盖，Google 这边不应再产出重复条
+        self.assertEqual(out, [])
+
+    def test_google_holidays_merge_days_and_drop_observances(self) -> None:
+        from datetime import date
+
+        items = [
+            {"summary": "元旦", "start": {"date": "2028-01-01"}},
+            {"summary": "除夕", "start": {"date": "2028-01-25"}},
+            {"summary": "春节", "start": {"date": "2028-01-26"}},
+            {"summary": "黄金周", "start": {"date": "2028-01-27"}},
+            {"summary": "黄金周", "start": {"date": "2028-01-28"}},
+            {"summary": "黄金周", "start": {"date": "2028-01-29"}},
+            {"summary": "黄金周", "start": {"date": "2028-01-30"}},
+            {"summary": "黄金周", "start": {"date": "2028-01-31"}},
+            {"summary": "元宵节", "start": {"date": "2028-02-09"}},
+            {"summary": "植树节", "start": {"date": "2028-03-12"}},
+            {"summary": "圣诞节", "start": {"date": "2028-12-25"}},
+            {"summary": "国庆节", "start": {"date": "2029-10-01"}},  # 窗口外
+        ]
+        out = plugin._google_holidays(
+            items, date(2028, 1, 1), date(2029, 1, 1), plugin.BEIJING, set(),
+        )
+        spans = {e["summary"]: (e["start"], e["end"]) for e in out}
+        self.assertEqual(spans.get("元旦·2028"), ("2028-01-01", "2028-01-02"))
+        # 除夕 1/25 ~ 黄金周 1/31 连续，合并成一根条，end 为 exclusive
+        self.assertEqual(spans.get("春节·2028"), ("2028-01-25", "2028-02-01"))
+        self.assertEqual(len(out), 2)  # 纪念日与窗口外条目都被丢掉
 
 if __name__ == "__main__":
     unittest.main()
