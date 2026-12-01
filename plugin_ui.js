@@ -760,7 +760,7 @@ function formInitialValues(state, editEv, range) {
   return { initStart, initEnd, initTS, initTE };
 }
 
-// 分类下拉（含「＋ 新建分类…」）+ 配套的新分类名输入行。
+// 分类下拉：只列出已有分类。新建/改名/换色统一走图例栏的「＋」管理弹窗。
 function buildCategoryPicker(state, editEv) {
   const catSel = document.createElement("select");
   catSel.className = "gantt-input";
@@ -771,47 +771,21 @@ function buildCategoryPicker(state, editEv) {
     for (const r of allCategories()) {
       const o = document.createElement("option"); o.value = r.id; o.textContent = r.label; catSel.append(o);
     }
-    const addOpt = document.createElement("option"); addOpt.value = "__new__"; addOpt.textContent = "＋ 新建分类…";
-    catSel.append(addOpt);
     if (keep) catSel.value = keep;
   }
   fillCatOptions();
-  const newCatRow = h("div", "gantt-form-row", null, [
-    h("label", "gantt-fl", "新分类名"),
-    (() => {
-      const inp = document.createElement("input");
-      inp.type = "text"; inp.className = "gantt-input gantt-cat-name"; inp.placeholder = "输入分类名称，如 论文";
-      inp.maxLength = 40;
-      return inp;
-    })(),
-  ]);
-  newCatRow.style.display = "none";
-  catSel.addEventListener("change", () => { newCatRow.style.display = catSel.value === "__new__" ? "flex" : "none"; });
   if (editEv) {
     const cur = categoryOf(editEv);
     fillCatOptions(allCategories().some((r) => r.id === cur.id) ? cur.id : "none");
   }
-  return { catSel, newCatRow };
+  return { catSel };
 }
 
-// 提交表单：解析新分类 → 组 payload → create/update → 跳到目标日期。
+// 提交表单：组 payload → create/update → 跳到目标日期。
 async function submitEventForm(state, editEv, f) {
   const summary = f.title.value.trim();
   if (!summary) { f.title.focus(); return; }
-  let category = f.catSel.value;
-  if (category === "__new__") {
-    const nameInp = f.newCatRow.querySelector(".gantt-cat-name");
-    const name = (nameInp?.value || "").trim();
-    if (!name) {
-      state.notice = { text: "请填写新分类名称", bad: true };
-      if (nameInp) nameInp.focus();
-      state.draw();
-      return;
-    }
-    const created = newCustomCat(name);
-    if (!created) return;
-    category = created.id;
-  }
+  const category = f.catSel.value;
   const payload = {
     summary,
     calendar_id: f.calSel.value,
@@ -879,7 +853,7 @@ function renderForm(state, editEv, range) {
   locInput.maxLength = 200;
   if (editing && editEv.location) locInput.value = String(editEv.location);
 
-  const { catSel, newCatRow } = buildCategoryPicker(state, editEv);
+  const { catSel } = buildCategoryPicker(state, editEv);
 
   const startRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始日"), startDate]);
   const timeRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始"), timeStart, h("label", "gantt-fl", "结束"), timeEnd]);
@@ -893,7 +867,7 @@ function renderForm(state, editEv, range) {
   allDay.addEventListener("change", syncAllDay);
   syncAllDay();
 
-  const fields = { form, title, calSel, allDay, startDate, timeStart, timeEnd, endDate, locInput, catSel, newCatRow };
+  const fields = { form, title, calSel, allDay, startDate, timeStart, timeEnd, endDate, locInput, catSel };
   form.append(
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "标题"), title]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "日历"), calSel]),
@@ -903,7 +877,6 @@ function renderForm(state, editEv, range) {
     endRow,
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "地点"), locInput]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "分类"), catSel]),
-    newCatRow,
     h("div", "gantt-form-actions", null, [
       btn("gantt-btn", "取消", () => { state.showForm = false; state.editing = null; state.notice = null; state.draw(); }),
       btn("gantt-btn gantt-submit", editing ? "保存修改" : "添加", () => submitEventForm(state, editEv, fields)),
