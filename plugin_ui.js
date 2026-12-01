@@ -946,6 +946,8 @@ function mount(host, context) {
     delete: (payload) => context.query("delete", payload, { cache: "none" }),
   };
 
+  let ensureTimer = null;
+
   function draw() {
     if (!alive) return;
     state.narrow = isNarrow();
@@ -970,13 +972,17 @@ function mount(host, context) {
     if (state.selected) root.append(renderPopover(state.selected, state, () => { state.selected = null; state.draw(); }));
     host.replaceChildren(root);
     ganttRoot._applyScroll?.();
-    // 视口范围随宽度/缩放/焦点变化，缓存没覆盖就补拉一次；按范围 key 去重，硬防循环。
+    // 视口范围随宽度/缩放/焦点变化，缓存没覆盖就补拉；按 key 去重 + 去抖，避免连发多次请求。
     if (state.data?.ready) {
       const r = spanOf(state);
       const key = `${isoDay(r.start)}|${isoDay(r.end)}`;
       if (state.lastEnsure !== key) {
         state.lastEnsure = key;
-        Promise.resolve().then(() => { if (alive) ensureWindowCovers(false, { silentDraw: true }); });
+        if (ensureTimer) clearTimeout(ensureTimer);
+        ensureTimer = setTimeout(() => {
+          ensureTimer = null;
+          if (alive) ensureWindowCovers(false, { silentDraw: true });
+        }, 200);
       }
     }
   }
@@ -1013,6 +1019,7 @@ function mount(host, context) {
   return () => {
     alive = false;
     if (resizeTimer) clearTimeout(resizeTimer);
+    if (ensureTimer) clearTimeout(ensureTimer);
     for (const s of stops) s();
     if (widthObserver) widthObserver.disconnect();
     if (typeof window !== "undefined") window.removeEventListener("resize", onResize);
