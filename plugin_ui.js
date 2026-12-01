@@ -9,11 +9,18 @@ const SCALE_KEY = "akashic.gantt.scale.v1";
 const SORT_KEY = "akashic.gantt.sort-mode.v1";
 const ORDER_KEY = "akashic.gantt.order.v1";
 
-// 每天基础像素与各视图翻页步长（天数/月数）
+// 每天基础像素（缩放基准）
 const VIEW_PX = { day: 36, week: 13, month: 4.6 };
 const VIEW_LABEL = { day: "日", week: "周", month: "月" };
 const DAY_MS = 86400000;
 const BJ_MS = 8 * 3600 * 1000;
+
+// 视口按容器宽度展开：轨道约 VIEWPORT_SCREENS 屏内容，焦点落在左侧 1/3；
+// 翻页/滑屏统一移动 STEP_SCREENS 屏。这样窄屏不浪费刻度、宽屏不露白，步长也跟视口一致。
+const VIEWPORT_SCREENS = 3;
+const STEP_SCREENS = 0.8;
+const VIEWPORT_MIN_DAYS = 7;
+const VIEWPORT_MAX_DAYS = 500; // 后端 MAX_FETCH_SPAN_DAYS=540，这里留余量
 
 let mem = null;
 
@@ -168,21 +175,41 @@ function categoryOf(ev) {
 }
 function calColor(ev) { return PALETTE.indexOf(ev.color) >= 0 ? ev.color : "sky"; }
 
-// 视口驱动的时间轴范围：严格围绕 state.focusDate 生成固定跨度，绝不被远年事件拉爆。
+// 容器宽度换算成“一屏”的天数（至少 1 天）；viewportW 由 draw 用面板宽度更新。
+function screenDaysOf(state, pxPerDay) {
+  const w = state.viewportW || (state.scrollEl && state.scrollEl.clientWidth) || 900;
+  return Math.max(1, w / Math.max(0.5, pxPerDay));
+}
+
+// 翻页/滑屏的统一步长：约 STEP_SCREENS 屏（按当前视图与缩放换算成天数）。
+function stepDaysOf(state) {
+  const pxPerDay = VIEW_PX[state.view] * state.scale;
+  return Math.max(1, Math.round(screenDaysOf(state, pxPerDay) * STEP_SCREENS));
+}
+
+// 视口驱动的时间轴范围：按容器宽度展开约 VIEWPORT_SCREENS 屏，焦点落在左侧 1/3，
+// 事件不会被远年数据拉爆，窄屏也不浪费刻度。周/月视图对齐到周一/月初，保证刻度不歪。
 function spanOf(state) {
   const focus = dateOf(state.focusDate) || bjToday();
+  const pxPerDay = VIEW_PX[state.view] * state.scale;
+  const screenDays = screenDaysOf(state, pxPerDay);
+  const totalDays = Math.max(
+    VIEWPORT_MIN_DAYS,
+    Math.min(VIEWPORT_MAX_DAYS, Math.round(screenDays * VIEWPORT_SCREENS)),
+  );
+  const backDays = Math.max(1, Math.round(screenDays / 3));
   let start, end;
   if (state.view === "day") {
-    start = addDays(focus, -21);
-    end = addDays(focus, 49);
+    start = addDays(focus, -backDays);
+    end = addDays(start, totalDays);
   } else if (state.view === "week") {
-    start = mondayOf(addDays(focus, -35));
-    end = addDays(mondayOf(addDays(focus, 119)), 7);
+    start = mondayOf(addDays(focus, -backDays));
+    end = addDays(start, Math.max(7, Math.ceil(totalDays / 7) * 7));
   } else {
-    start = firstOfMonth(addMonths(focus, -3));
-    end = addMonths(firstOfMonth(focus), 10);
+    start = firstOfMonth(addMonths(focus, -Math.max(1, Math.round(backDays / 30))));
+    end = addMonths(start, Math.max(1, Math.ceil(totalDays / 30)));
   }
-  return { start, end, pxPerDay: VIEW_PX[state.view] * state.scale };
+  return { start, end, pxPerDay };
 }
 
 function viewportEventsOf(events, range) {
@@ -775,6 +802,7 @@ function mount(host, context) {
 
   const state = {
     narrow: isNarrow(),
+    viewportW: (host && host.clientWidth) || 0, // 面板可视宽度，决定视口跨度与翻页步长
     data: mem?.data ?? null,
     focusDate: initialFocus,
     cats: new Map(),
@@ -884,19 +912,12 @@ function mount(host, context) {
     },
     step: (dir) => {
       const cur = dateOf(state.focusDate) || bjToday();
-      let next;
-      if (state.view === "day") next = addDays(cur, dir * 21);
-      else if (state.view === "week") next = addDays(cur, dir * 42);
-      else next = addMonths(cur, dir * 3);
-      state.actions.jumpTo(isoDay(next));
+      state.actions.jumpTo(isoDay(addDays(cur, dir * stepDaysOf(state))));
     },
     slideViewport: (dir) => {
+      // 与 step 同一套步长，避免滚到边缘和点箭头手感不一致
       const cur = dateOf(state.focusDate) || bjToday();
-      let next;
-      if (state.view === "day") next = addDays(cur, dir * 28);
-      else if (state.view === "week") next = addDays(cur, dir * 56);
-      else next = addMonths(cur, dir * 4);
-      state.focusDate = isoDay(next);
+      state.focusDate = isoDay(addDays(cur, dir * stepDaysOf(state)));
       if (mem) mem.focusDate = state.focusDate;
       ensureWindowCovers(false, { silentDraw: true });
       state.draw();
@@ -928,6 +949,9 @@ function mount(host, context) {
   function draw() {
     if (!alive) return;
     state.narrow = isNarrow();
+    // 记录面板宽度：视口跨度、翻页步长都按它换算。
+    const measuredW = (host && host.clientWidth) || state.viewportW || 900;
+    state.viewportW = measuredW;
     const expanded = !isCompact();
     const root = h("div", `gantt-panel${state.narrow ? " is-narrow" : ""}`);
     if (!state.data) {
@@ -946,6 +970,15 @@ function mount(host, context) {
     if (state.selected) root.append(renderPopover(state.selected, state, () => { state.selected = null; state.draw(); }));
     host.replaceChildren(root);
     ganttRoot._applyScroll?.();
+    // 视口范围随宽度/缩放/焦点变化，缓存没覆盖就补拉一次；按范围 key 去重，硬防循环。
+    if (state.data?.ready) {
+      const r = spanOf(state);
+      const key = `${isoDay(r.start)}|${isoDay(r.end)}`;
+      if (state.lastEnsure !== key) {
+        state.lastEnsure = key;
+        Promise.resolve().then(() => { if (alive) ensureWindowCovers(false, { silentDraw: true }); });
+      }
+    }
   }
   state.draw = draw;
 
@@ -953,8 +986,11 @@ function mount(host, context) {
   const onResize = () => {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      if (isNarrow() !== state.narrow) state.draw();
-    }, 100);
+      const w = (host && host.clientWidth) || 0;
+      const prev = state.viewportW || 0;
+      const widthChanged = w > 0 && Math.abs(w - prev) > Math.max(24, prev * 0.12);
+      if (isNarrow() !== state.narrow || widthChanged) state.draw();
+    }, 120);
   };
   if (typeof window !== "undefined") window.addEventListener("resize", onResize);
   const stops = [

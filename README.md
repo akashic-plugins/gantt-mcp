@@ -8,10 +8,11 @@ Akashic 侧栏甘特图插件（Plugin API v3）。把 Google 日历里的日程
 复用同实例上 `calendar@github`（akashic-plugins/calendar-mcp）已保存的 OAuth 令牌，
 直接用标准库 `urllib` 调 Google Calendar REST API：
 
-- 令牌：`<workspace>/plugin-data/calendar-github/.gcp-saved-tokens.json`（只读，过期时写回新 access_token）
+- 令牌：`<workspace>/plugin-data/calendar-github/.gcp-saved-tokens.json`（**只读**，不在磁盘回写；刷新出的新 access_token 只在进程内内存缓存，带锁同步）
 - 端点：`GET /calendar/v3/users/me/calendarList` 和 `GET /calendar/v3/calendars/{id}/events`
-- 时间窗：过去 30 天 ~ 未来 120 天，单次最多 500 条/日历
-- 快照缓存 30 秒，避免频繁打 API
+- 时间窗：**视口驱动**。前端按面板宽度和焦点日期算出约 3 屏的时间范围，后端只拉该范围两侧各加 14 天缓冲；单次跨度上限 540 天，跳 2030 也不会把窗口撑成几年
+- 分页：按 `nextPageToken` 循环翻页拉全（每页 `maxResults=2500`，每日历最多 20 页），不再有"最多 500 条"的限制
+- 缓存：最近 8 个视口快照 LRU，同视口 30 秒内复用；并发请求按窗口覆盖关系合并，不重复打 Google
 
 **前置条件**：必须先在「Google 日历」插件里完成 OAuth 授权。本插件不自带授权流程，
 只借用它的令牌。令牌刷新失败时，面板会提示去重新授权。
@@ -20,30 +21,62 @@ Akashic 侧栏甘特图插件（Plugin API v3）。把 Google 日历里的日程
 
 侧栏底部「插件面板」按钮（或 **Alt+U**）打开抽屉 → 点「甘特图」。
 
+- **时间导航**：工具条 `‹` / `今天` / `›` 翻页，日期选择器可跳到任意年份（如 2030）；滚到时间轴左右边缘会自动平移视口并补拉数据
+- **视口自适应**：轨道长度按面板宽度展开约 3 屏，窄面板不浪费刻度、宽面板不露白；翻页/滑屏统一步长（约 0.8 屏）
 - 图例 chip 点击可过滤分类（记忆在 localStorage）
-- `+`/`−` 调整每天宽度，`刷新` 强制重新拉数据
-- 点横条弹出详情（时间、地点、描述、Google 日历链接）
-- 面板右上角可展开成宽视图，甘特图横向更舒展
+- 日/周/月 三视图，`+`/`−` 调整每天宽度（缩放后保持当前视口位置），`刷新` 强制重新拉数据
+- 点横条弹出详情（人类可读时间、地点、描述、Google 日历链接）；双击或点「编辑日程」可修改；详情里可删除（二次确认）
+- 表单可新建/修改日程，标题、日历、全天、起止日期与时间、分类、地点；改期到其他年份会自动跳转到该视口
+- 面板右上角可展开成宽视图，甘特图横向更舒展；移动端（窄屏）左列收窄、手指横滑
 
 ## 分类着色
 
-优先读事件的显式分类标记（extendedProperties.private.category，或描述里的 `[category:xxx]`），
-否则按标题/日历名关键词推断（考试/DDL/复习/待核），再否则按日历颜色散列到 8 套透亮色板。
-色板与作者 calendar 插件一致：sky/sage/lavender/sand/rose/slate/teal/orange。
+两个维度分开表达：
+
+- **圆点 = 日历归属**（谁的日程：主日历 / 美国节假日 / 内置中国节假日…），取日历色（sky/sage/lavender/sand/rose/slate/teal/orange）
+- **横条底色 = 事件分类**：优先读显式标记（`extendedProperties.private.category`，或描述里的 `[category:xxx]`），否则按标题/日历名关键词推断（考试 / DDL / 复习 / 待核）；都没匹配到就是「无分类」（中性 slate 色）
+
+分类色与日历色是两套独立 class（`cat-c-*` / `cal-c-*`），不会互相冒充。
+
+## 内置中国节假日
+
+Google 的这个账号访问不到中国节假日日历（ID 404），所以 2027 年法定节假日内置在 `plugin.py` 的 `CN_HOLIDAYS_2027`，作为虚拟日历「中国节假日」按视口注入（只放放假日期，不含调休上班日）。只读：不可编辑/删除。
 
 ## 文件
 
-- `plugin.py`：数据层（token/API/事件规范化）+ 侧栏 UI 注册
+- `plugin.py`：数据层（token/API/事件规范化/内置节假日）+ 侧栏 UI 注册
 - `plugin_ui.js`：甘特图渲染器（`sidebar.panels` slot）
 - `plugin_ui.css`：主题 token 样式
+- `tests/`：`test_plugin.py`（后端 8 例）+ `test_ui.mjs`（前端 6 例，本地 mock）
+
+## 测试
+
+```sh
+# 后端
+python3 -m unittest discover -s tests -v
+# 前端（需要 Node 18+，在项目根执行）
+node --test tests/test_ui.mjs
+```
+
+后端测试也可用带 `agent` 依赖的解释器跑（加载真实插件合同）：
+`PYTHONPATH=/path/to/akashic-agent <venv>/bin/python -m unittest discover -s tests -v`
 
 ## 安装（本地）
 
 ```sh
+# 用运行实例匹配的解释器（带 tomlkit）和 core
+PY=/Users/lfegg/Documents/GitHub/akashic-agent/.akashic-start/prepare-65lv6zi8/env/bin/python
+CORE=/Users/lfegg/Documents/GitHub/akashic-agent/.akashic-start/prepare-65lv6zi8/core/main.py
 cd /Users/lfegg/Documents/GitHub/gantt-mcp
 SHA=$(git rev-parse HEAD)
-python main.py plugin-install --source "$PWD" --marketplace local --ref "$SHA" \
+"$PY" "$CORE" plugin-install --source "$PWD" --marketplace local --ref "$SHA" \
   --config ~/akashic-new/config.toml --workspace ~/akashic-new/workspace
+# 再确认到 active：
+"$PY" "$CORE" plugin-status <update_id> --config ~/akashic-new/config.toml --workspace ~/akashic-new/workspace
 ```
 
-无第三方依赖，不需要 `requirements*.txt`。
+`plugin-install` 返回的 `input_ref` 与首次快照里的 `active_input_ref` 可能不同，以轮询到相等、`state=active`、`terminal=true` 为准。
+
+> 注意：进程本身可能跑 Homebrew Python 3.14，但 CLI 要用实例 `prepare-*` 目录下带 `tomlkit` 的 `env/bin/python`，否则会报缺依赖。
+
+无第三方依赖，不需要 `requirements*.txt`；测试同样无第三方依赖（Node 内置 `node:test`）。

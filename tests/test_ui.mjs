@@ -373,8 +373,8 @@ test("editing event to move it to 2030 refreshes and jumps viewport to 2030", as
     if (payload.start?.startsWith("2030")) {
       return {
         ready: true,
-        window_start: "2030-07-01",
-        window_end: "2030-12-31",
+        window_start: payload.start,
+        window_end: payload.end,
         calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
         events: [{
           id: "ev-1",
@@ -393,8 +393,8 @@ test("editing event to move it to 2030 refreshes and jumps viewport to 2030", as
     }
     return {
       ready: true,
-      window_start: "2026-10-01",
-      window_end: "2027-05-01",
+      window_start: payload.start,
+      window_end: payload.end,
       calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
       events: [{
         id: "ev-1",
@@ -486,4 +486,36 @@ test("edge horizontal scroll slides viewport and triggers load for new dates", a
   await new Promise((r) => setTimeout(r, 230));
   assert.ok(queries.some((q) => q.payload.end > "2027-04-30"));
   cleanup();
+});
+
+test("viewport span adapts to panel width and step scales with it", async () => {
+  const days = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+  const spanFor = async (width) => {
+    const ui = await loadFreshUi();
+    const panelDef = ui.slots["sidebar.panels"];
+    const queries = [];
+    const h = makeHarness(async (method, payload) => {
+      queries.push({ method, payload });
+      return { ready: true, window_start: payload.start, window_end: payload.end, calendars: [], events: [] };
+    });
+    h.host.clientWidth = width;
+    const cleanup = panelDef.mount(h.host, h.context);
+    await flushMicrotasks();
+    const first = queries[0];
+    const span = days(first.payload.start, first.payload.end);
+    const ticks = h.host.querySelectorAll(".gantt-tick");
+    const trackW = ticks.reduce((sum, t) => sum + (parseFloat(t.style.width) || 0), 0);
+    cleanup();
+    return { span, trackW };
+  };
+
+  const narrow = await spanFor(600);
+  const wide = await spanFor(1200);
+
+  // 宽面板拉取跨度应明显大于窄面板（约 2 倍，允许对齐误差）
+  assert.ok(wide.span > narrow.span * 1.7, `wide span ${wide.span} vs narrow ${narrow.span}`);
+  // 轨道宽度随视口增长，不是写死
+  assert.ok(wide.trackW > narrow.trackW * 1.7, `wide track ${wide.trackW} vs narrow ${narrow.trackW}`);
+  // 跨度不超过后端上限 540 天
+  assert.ok(wide.span <= 540, `span ${wide.span} exceeds 540`);
 });
