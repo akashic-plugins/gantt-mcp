@@ -993,6 +993,17 @@ function mount(host, context) {
     }, 120);
   };
   if (typeof window !== "undefined") window.addEventListener("resize", onResize);
+  // 面板宽度变化（如点“展开”把侧栏拉宽）不一定触发 window resize，也不保证有 invalidate；
+  // 用 ResizeObserver 盯宿主宽度，明显变化时重算视口并补拉。
+  let widthObserver = null;
+  if (typeof ResizeObserver !== "undefined") {
+    widthObserver = new ResizeObserver(() => {
+      const w = (host && host.clientWidth) || 0;
+      const prev = state.viewportW || 0;
+      if (w > 0 && Math.abs(w - prev) > Math.max(24, prev * 0.12)) state.draw();
+    });
+    widthObserver.observe(host);
+  }
   const stops = [
     context.onInvalidate(draw),
     context.onShown(() => load(false)),
@@ -1003,6 +1014,7 @@ function mount(host, context) {
     alive = false;
     if (resizeTimer) clearTimeout(resizeTimer);
     for (const s of stops) s();
+    if (widthObserver) widthObserver.disconnect();
     if (typeof window !== "undefined") window.removeEventListener("resize", onResize);
     host.replaceChildren();
   };
