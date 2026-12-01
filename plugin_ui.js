@@ -453,7 +453,8 @@ function renderGantt(state, expanded) {
     counts.set(c.id, (counts.get(c.id) || 0) + 1);
     if (!state.cats.has(c.id)) state.cats.set(c.id, c);
   }
-  for (const r of CAT_RULES) if (!state.cats.has(r.id)) state.cats.set(r.id, r);
+  // 用当前规则同步缓存项（分类改名/换色后要跟着变），并补齐未出现的分类
+  for (const r of allCategories()) state.cats.set(r.id, r);
   if (!state.cats.has(NO_CAT.id)) state.cats.set(NO_CAT.id, NO_CAT);
 
   for (const [id, c] of state.cats) {

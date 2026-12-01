@@ -375,9 +375,11 @@
 .gantt-catmgr-new, .gantt-catmgr-item {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
 }
-.gantt-catmgr-new .gantt-input { flex: 1 1 120px; min-width: 90px; }
-.gantt-catmgr-item { padding: 3px 0; border-top: 1px solid var(--ak-rule-subtle); }
-.gantt-catmgr-item .gantt-input { flex: 1 1 120px; min-width: 90px; }
+.gantt-catmgr-new .gantt-input, .gantt-catmgr-item .gantt-input {
+  flex: 1 1 100%; width: 100%; min-width: 0;
+}
+.gantt-catmgr-item { padding: 4px 0; border-top: 1px solid var(--ak-rule-subtle); }
+.gantt-catmgr-new .gantt-color-picker, .gantt-catmgr-item .gantt-color-picker { flex: 0 0 auto; }
 .gantt-catmgr-list { display: flex; flex-direction: column; }
 .gantt-color-picker { display: inline-flex; gap: 3px; align-items: center; }
 .gantt-color-dot {
