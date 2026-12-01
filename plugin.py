@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import threading
 import time
@@ -30,6 +31,7 @@ desc = "侧栏甘特图：把 Google 日历日程按时间画成横条，分类�
 inject = (UI_SLOTS,)
 
 CALENDAR_API = "https://www.googleapis.com/calendar/v3"
+logger = logging.getLogger(__name__)
 TOKEN_REL = Path("plugin-data") / "calendar-github" / ".gcp-saved-tokens.json"
 PALETTE = ("sky", "sage", "lavender", "sand", "rose", "slate", "teal", "orange")
 BEIJING = timezone(timedelta(hours=8))  # 全插件统一用北京时间：派生字段、排序、创建都按 UTC+8
@@ -560,7 +562,8 @@ class GanttSource:
                 _google_holidays(items, start, end, tz, _official_holiday_days())
             )
         except Exception:
-            pass  # 读不到外部日历就只用内置数据，不影响面板
+            # 读不到外部日历就只用内置数据，不影响面板；留一条日志方便排查
+            logger.warning("读取 Google 中国节假日日历失败，退回内置数据", exc_info=True)
         events.extend(holiday_events)
         calendars.append({
             "id": CN_HOLIDAY_CAL_ID,
