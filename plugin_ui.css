@@ -515,10 +515,35 @@
 .gantt-color-dot.cat-c-teal     { background: #2dd4bf; }
 .gantt-color-dot.cat-c-orange   { background: #fb923c; }
 
-/* 模态窗口适应内容：宿主抽屉在桌面展开态默认撑满视口，甘特图内容少时底部留大片空白。
-   这里只在「含甘特图面板 + 非窄屏」时把抽屉高度改为内容高度，上限 88vh。 */
+/* 模态窗口固定视觉高度（约 70vh），任务数量只影响内部滚动范围、不改变窗口高度。
+   只作用于「含甘特图面板 + 非窄屏」的抽屉，其它面板与窄屏不受影响。 */
 .sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) {
   bottom: auto !important;
-  height: auto !important;
+  height: 70vh !important;
+  min-height: 560px;
   max-height: 88vh;
+}
+/* 抽屉里把高度逐层传下去：body → panel → root → scroll（scroll 吃掉剩余空间） */
+.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .sidebar-panels__body {
+  min-height: 0;
+}
+.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-panel {
+  height: 100%;
+  min-height: 0;
+}
+.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-root {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 除时间轴外（工具条/图例/表单/自绘滚动条）保持自然高度，不参与伸缩 */
+.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-root > *:not(.gantt-scroll) {
+  flex: 0 0 auto;
+}
+/* 至少容纳 8~10 行（行高 44 + 边框）：8*45=360，加刻度头 32 约 392 */
+.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-scroll {
+  flex: 1 1 auto;
+  min-height: 400px;
+  max-height: none;
 }
