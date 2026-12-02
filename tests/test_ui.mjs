@@ -272,7 +272,8 @@ test("jumping to 2030 fetches only 2030 window, keeps scroll in 2030 when select
   await new Promise((r) => setTimeout(r, 220));
   assert.ok(h.host.querySelector(".gantt-detail"));
   assert.equal(h.host.querySelector(".gantt-date-jump").value, "2030-05-15");
-  assert.equal(h.host.querySelector(".gantt-scroll").scrollLeft, scrollBefore);
+  // 锚点换算会引入亚像素误差，允许 1px 内偏移
+  assert.ok(Math.abs(h.host.querySelector(".gantt-scroll").scrollLeft - scrollBefore) < 1);
 
   const refreshBtn = h.host.querySelectorAll(".gantt-btn").find((b) => b.textContent === "刷新");
   refreshBtn.click();
