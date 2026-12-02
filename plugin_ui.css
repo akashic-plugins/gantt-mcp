@@ -299,7 +299,7 @@
   padding: 6px 10px 10px;
   border: 1px solid var(--ak-rule-subtle);
   border-radius: 12px;
-  background: var(--ak-paper-quiet);
+  background: transparent;
   overflow: hidden;
 }
 
