@@ -276,25 +276,32 @@
 .gantt-form-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
 
 /* 事件详情：桌面为右侧抽屉，窄屏为底部弹出。视觉层级三级：标题 / 日期时间 / 灰色辅助。 */
-.gantt-root { position: relative; }
-
-.gantt-detail {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(340px, 100%);
+/* 左右分栏：左侧甘特图（.gantt-main）占剩余宽度，右侧详情独立占位、不覆盖 */
+.gantt-root { position: relative; display: flex; flex-direction: row; align-items: stretch; min-width: 0; }
+.gantt-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--ak-paper-sheet);
+  gap: 8px;
+}
+
+.gantt-detail {
+  flex: 0 0 360px;
+  width: 360px;
+  min-width: 320px;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  background: var(--ak-paper-quiet);
   border-left: 1px solid var(--ak-rule-default);
-  box-shadow: -12px 0 32px color-mix(in srgb, #000 10%, transparent);
-  z-index: 20;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 /* 头部：kicker + 全天徽章 + 关闭 */
 .gantt-detail-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -346,9 +353,11 @@
   flex-direction: column;
   gap: 14px;
   margin-top: 14px;
-  padding: 16px 16px 0;
+  padding: 16px 16px 16px;
   border-top: 1px solid var(--ak-rule-subtle);
   flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;   /* 只有内容区滚动，底部操作栏固定 */
 }
 
 .gantt-detail-row { display: flex; align-items: flex-start; gap: 12px; }
@@ -390,12 +399,13 @@
 
 /* 底部操作区：只在操作区上一条分隔线 */
 .gantt-detail-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
-  margin-top: auto;
   border-top: 1px solid var(--ak-rule-subtle);
+  background: var(--ak-paper-quiet);
 }
 .gantt-detail-action {
   display: inline-flex;
@@ -427,7 +437,9 @@
   background: color-mix(in srgb, #c2410c 12%, transparent);
 }
 
-/* 窄屏：底部弹出面板 */
+/* 窄屏：详情改为覆盖式底部面板，root 回到纵向排列 */
+.gantt-panel.is-narrow .gantt-root { display: block; }
+.gantt-panel.is-narrow .gantt-main { display: flex; flex-direction: column; height: 100%; }
 .gantt-panel.is-narrow .gantt-detail {
   position: fixed;
   top: auto;
@@ -435,6 +447,8 @@
   right: 0;
   bottom: 0;
   width: auto;
+  min-width: 0;
+  max-width: none;
   max-height: 72vh;
   border-left: none;
   border-radius: 14px 14px 0 0;
@@ -535,10 +549,14 @@
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;   /* 左右分栏：甘特图 + 详情 */
 }
-/* 除时间轴外（工具条/图例/表单/自绘滚动条）保持自然高度，不参与伸缩 */
-.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-root > *:not(.gantt-scroll) {
+/* 左侧栏撑满剩余高度；栏内除时间轴外保持自然高度、不参与伸缩 */
+.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-main {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-main > *:not(.gantt-scroll) {
   flex: 0 0 auto;
 }
 /* 至少容纳 8~10 行（行高 44 + 边框）：8*45=360，加刻度头 32 约 392 */

@@ -753,15 +753,20 @@ function renderGantt(state, expanded) {
   const visibleItems = inView.filter(({ ev }) => !state.hidden.has(categoryOf(ev).id));
   const rows = sortRows(visibleItems, state);
 
+  // 左侧栏：工具条 + 图例 + 时间轴（右侧详情打开时只挤压这一栏的宽度，不覆盖）
+  const main = h("div", "gantt-main");
   const { bar, dateInput } = buildToolbar(state, range, rows);
-  root.append(bar);
-  if (state.showForm) root.append(renderForm(state, state.editing, range));
-  if (state.notice) root.append(buildNotice(state));
+  main.append(bar);
+  if (state.showForm) main.append(renderForm(state, state.editing, range));
+  if (state.notice) main.append(buildNotice(state));
   const legendParts = buildLegend(state, inView);
-  if (legendParts) root.append(legendParts.legend, legendParts.key);
+  if (legendParts) main.append(legendParts.legend, legendParts.key);
   const scroll = buildTimeline(state, rows, range, trackW, labelW);
-  root.append(scroll);
-  attachScrollController(state, root, scroll, range, dateInput);
+  main.append(scroll);
+  attachScrollController(state, main, scroll, range, dateInput);
+  root.append(main);
+  // 滚动位置还原挂在最外层 root 上（draw 里调用 root._applyScroll）
+  root._applyScroll = main._applyScroll;
   return root;
 }
 
