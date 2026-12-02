@@ -820,6 +820,7 @@ async function submitEventForm(state, editEv, f) {
     all_day: f.allDay.checked,
     category,
     location: f.locInput.value.trim(),
+    description: f.descInput.value.trim(),
     start: f.allDay.checked ? f.startDate.value : `${f.startDate.value}T${f.timeStart.value}`,
     end: (f.endDate.value || f.startDate.value) + (f.allDay.checked ? "" : `T${f.timeEnd.value}`),
   };
@@ -881,6 +882,13 @@ function renderForm(state, editEv, range) {
   locInput.maxLength = 200;
   if (editing && editEv.location) locInput.value = String(editEv.location);
 
+  const descInput = document.createElement("textarea");
+  descInput.className = "gantt-input gantt-textarea";
+  descInput.placeholder = "备注 / 内容（可选）";
+  descInput.rows = 3;
+  descInput.maxLength = 1200;
+  if (editing && editEv.description) descInput.value = String(editEv.description);
+
   const { catSel } = buildCategoryPicker(state, editEv);
 
   const startRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始日"), startDate]);
@@ -895,7 +903,7 @@ function renderForm(state, editEv, range) {
   allDay.addEventListener("change", syncAllDay);
   syncAllDay();
 
-  const fields = { form, title, calSel, allDay, startDate, timeStart, timeEnd, endDate, locInput, catSel };
+  const fields = { form, title, calSel, allDay, startDate, timeStart, timeEnd, endDate, locInput, descInput, catSel };
   form.append(
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "标题"), title]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "日历"), calSel]),
@@ -904,6 +912,7 @@ function renderForm(state, editEv, range) {
     timeRow,
     endRow,
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "地点"), locInput]),
+    h("div", "gantt-form-row gantt-form-row--area", null, [h("label", "gantt-fl", "内容"), descInput]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "分类"), catSel]),
     h("div", "gantt-form-actions", null, [
       btn("gantt-btn", "取消", () => { state.showForm = false; state.editing = null; state.notice = null; state.draw(); }),

@@ -408,5 +408,24 @@ class GanttBackendTests(unittest.TestCase):
         self.assertEqual(spans.get("春节·2028"), ("2028-01-25", "2028-02-01"))
         self.assertEqual(len(out), 2)  # 纪念日与窗口外条目都被丢掉
 
+    def test_build_event_body_includes_description(self) -> None:
+        body = plugin._build_event_body({
+            "summary": "写周报",
+            "all_day": True,
+            "start": "2026-12-05",
+            "end": "2026-12-05",
+            "category": "none",
+            "location": "工位",
+            "description": "第一段\n第二段",
+        })
+        self.assertEqual(body["description"], "第一段\n第二段")
+        self.assertEqual(body["location"], "工位")
+        # 超长描述按 1200 字截断
+        long_body = plugin._build_event_body({
+            "summary": "x", "all_day": True, "start": "2026-12-05", "end": "2026-12-05",
+            "description": "字" * 2000,
+        })
+        self.assertEqual(len(long_body["description"]), 1200)
+
 if __name__ == "__main__":
     unittest.main()

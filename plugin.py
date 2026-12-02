@@ -632,6 +632,9 @@ def _build_event_body(payload: Mapping[str, object]) -> dict[str, object]:
         body["extendedProperties"] = {"private": {"category": ""}}
     if "location" in payload:
         body["location"] = str(payload.get("location") or "").strip()
+    if "description" in payload:
+        # Google 侧上限较大，但面板只展示前 1200 字，这里也按此截断避免无谓写入
+        body["description"] = str(payload.get("description") or "").strip()[:1200]
     return body
 
 
