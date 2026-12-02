@@ -764,6 +764,8 @@ function renderGantt(state, expanded) {
   if (legendParts) main.append(legendParts.legend, legendParts.key);
   const scroll = buildTimeline(state, rows, range, trackW, labelW);
   main.append(scroll);
+  root.dataset.vw = String(Math.round(state.viewportW || 0));
+  root.dataset.days = String(totalDays);
   attachScrollController(state, main, scroll, range, dateInput);
   root.append(main);
   // 滚动位置还原挂在最外层 root 上（draw 里调用 root._applyScroll）
