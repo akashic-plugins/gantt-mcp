@@ -108,8 +108,9 @@
   /* 横向 hidden：原生横条彻底不出，滚动交给下方自绘条；JS 设 scrollLeft 仍有效 */
   overflow-x: hidden;
   overflow-y: auto;
-  border: 1px solid var(--ak-rule-subtle);
-  border-radius: 6px;
+  /* 外层已经是卡片（.gantt-main 有边框圆角），这里不再画第二层框，避免边缘出现多条竖线 */
+  border: none;
+  border-radius: 0;
 }
 /* 自绘常驻横条 */
 .gantt-hscroll {
