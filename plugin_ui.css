@@ -104,7 +104,7 @@
 /* 单一横向滚动容器：刻度与所有行同步滚动，左侧日历名 sticky 固定。 */
 .gantt-scroll {
   /* 高度由内容决定；任务多时到上限才滚动（窗口适应内容，不强行填满） */
-  max-height: min(58dvh, 640px);
+  max-height: min(70dvh, 676px);
   /* 横向 hidden：原生横条彻底不出，滚动交给下方自绘条；JS 设 scrollLeft 仍有效 */
   overflow-x: hidden;
   overflow-y: auto;
