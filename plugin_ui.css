@@ -277,7 +277,17 @@
 
 /* 事件详情：桌面为右侧抽屉，窄屏为底部弹出。视觉层级三级：标题 / 日期时间 / 灰色辅助。 */
 /* 左右分栏：左侧甘特图（.gantt-main）占剩余宽度，右侧详情独立占位、不覆盖 */
-.gantt-root { position: relative; display: flex; flex-direction: row; align-items: stretch; min-width: 0; }
+.gantt-root {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-width: 0;
+  /* 两个面板之间留白 + 距模态窗口边缘的内边距，避免紧贴 */
+  gap: 14px;
+  padding: 10px 14px 14px;
+  box-sizing: border-box;
+}
 .gantt-main {
   flex: 1 1 auto;
   min-width: 0;
@@ -285,6 +295,12 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* 独立面板容器：圆角 + 低对比度边框，内容不溢出圆角 */
+  padding: 6px 10px 10px;
+  border: 1px solid var(--ak-rule-subtle);
+  border-radius: 12px;
+  background: var(--ak-paper-quiet);
+  overflow: hidden;
 }
 
 .gantt-detail {
@@ -294,8 +310,11 @@
   max-width: 380px;
   display: flex;
   flex-direction: column;
+  /* 与左侧面板同圆角、同边框强度，背景略深一档做区分 */
+  border: 1px solid var(--ak-rule-subtle);
+  border-radius: 12px;
   background: var(--ak-paper-quiet);
-  border-left: 1px solid var(--ak-rule-default);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 4%, transparent);
   overflow: hidden;
 }
 
@@ -444,6 +463,20 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+  gap: 0;
+  padding: 0;
+}
+.gantt-panel.is-narrow .gantt-main {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.gantt-panel.is-narrow .gantt-detail {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 .gantt-panel.is-narrow .gantt-main {
   display: flex;
