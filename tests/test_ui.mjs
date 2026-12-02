@@ -14,6 +14,13 @@ class FakeClassList {
   add(...tokens) { const s = this._parts(); for (const t of tokens) if (t) s.add(t); this._save(s); }
   remove(...tokens) { const s = this._parts(); for (const t of tokens) s.delete(t); this._save(s); }
   contains(t) { return this._parts().has(t); }
+  toggle(t, force) {
+    const s = this._parts();
+    const want = force === undefined ? !s.has(t) : !!force;
+    if (want) s.add(t); else s.delete(t);
+    this._save(s);
+    return want;
+  }
 }
 
 class FakeElement {
