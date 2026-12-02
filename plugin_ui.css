@@ -437,23 +437,34 @@
   background: color-mix(in srgb, #c2410c 12%, transparent);
 }
 
-/* 窄屏：详情改为覆盖式底部面板，root 回到纵向排列 */
-.gantt-panel.is-narrow .gantt-root { display: block; }
-.gantt-panel.is-narrow .gantt-main { display: flex; flex-direction: column; height: 100%; }
+/* 窄屏：放不下左右分栏，改成上下分栏——甘特图在上、详情在下，两者都可见，不互相覆盖。
+   详情必须留在面板内部（不能用 position:fixed，那会相对浏览器视口铺满整屏）。 */
+.gantt-panel.is-narrow .gantt-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.gantt-panel.is-narrow .gantt-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .gantt-panel.is-narrow .gantt-detail {
-  position: fixed;
-  top: auto;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: static;
+  flex: 0 0 auto;
   width: auto;
   min-width: 0;
   max-width: none;
-  max-height: 72vh;
+  max-height: 56%;
   border-left: none;
-  border-radius: 14px 14px 0 0;
-  box-shadow: 0 -10px 32px color-mix(in srgb, #000 18%, transparent);
+  border-top: 1px solid var(--ak-line, rgba(0,0,0,0.08));
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
 }
+.gantt-panel.is-narrow .gantt-detail-body { overflow-y: auto; }
 .gantt-panel.is-narrow .gantt-detail-title { font-size: 1.35em; }
 
 /* 圆点=日历归属(cal-c-*)，条底色=事件分类(cat-c-*)，两套独立 */
