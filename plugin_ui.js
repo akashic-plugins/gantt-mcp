@@ -1369,13 +1369,19 @@ function mount(host, context) {
     if (state.showCatMgr) root.append(renderCatManager(state));
     // 窄屏：宿主高度由内容撑出，height:100% 会退化成 auto，详情会把面板顶出抽屉被裁。
     // 这里按宿主父级的可用高度把面板钉死，详情只在剩余空间里滚动。
-    if (state.narrow) {
+    const fitNarrowHeight = () => {
+      if (!alive || !state.narrow) return;
       const avail = host.parentElement ? host.parentElement.clientHeight : 0;
       if (avail > 120) root.style.height = `${avail}px`;
-    } else {
-      root.style.height = "";
-    }
+    };
+    if (state.narrow) fitNarrowHeight();
+    else root.style.height = "";
     host.replaceChildren(root);
+    // 首次 draw 时父级可能还没完成布局，挂载后再量一次
+    if (state.narrow) {
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(fitNarrowHeight);
+      setTimeout(fitNarrowHeight, 120);
+    }
     ganttRoot._applyScroll?.();
     // 视口范围随宽度/缩放/焦点变化，缓存没覆盖就补拉；按 key 去重 + 去抖，避免连发多次请求。
     if (state.data?.ready) {
