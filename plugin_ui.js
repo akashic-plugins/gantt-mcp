@@ -1360,6 +1360,7 @@ function mount(host, context) {
     const ganttRoot = renderGantt(state, expanded);
     root.append(ganttRoot);
     // 详情挂在 .gantt-root 上（不是 panel），这样 absolute 定位相对时间轴区域，高度跟随内容区
+    ganttRoot.classList.toggle("has-detail", !!state.selected);
     if (state.selected) ganttRoot.append(renderPopover(state.selected, state, () => {
       pinScrollLeft(state);
       state.selected = null;

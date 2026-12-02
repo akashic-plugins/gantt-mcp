@@ -451,15 +451,18 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+/* 窄面板放不下甘特图 + 详情两块，详情改为独占面板的整页视图：
+   甘特图让位（display:none），关闭详情原样回来——不覆盖、不挤压。 */
+.gantt-panel.is-narrow .gantt-root.has-detail .gantt-main { display: none; }
 .gantt-panel.is-narrow .gantt-detail {
   position: static;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   width: auto;
   min-width: 0;
   max-width: none;
-  max-height: 56%;
+  max-height: none;
   border-left: none;
-  border-top: 1px solid var(--ak-line, rgba(0,0,0,0.08));
+  border-top: none;
   border-radius: 0;
   box-shadow: none;
   overflow: hidden;
