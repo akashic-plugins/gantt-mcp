@@ -103,7 +103,8 @@
 
 /* 单一横向滚动容器：刻度与所有行同步滚动，左侧日历名 sticky 固定。 */
 .gantt-scroll {
-  max-height: min(62dvh, 600px);
+  /* 高度由内容决定；任务多时到上限才滚动（窗口适应内容，不强行填满） */
+  max-height: min(58dvh, 640px);
   /* 横向 hidden：原生横条彻底不出，滚动交给下方自绘条；JS 设 scrollLeft 仍有效 */
   overflow-x: hidden;
   overflow-y: auto;
@@ -182,12 +183,13 @@
 }
 .gantt-tick.is-weekend { background: var(--ak-paper-quiet); }
 
-.gantt-row { min-height: 32px; border-bottom: 1px solid var(--ak-rule-subtle); }
-.gantt-lane { min-height: 32px; }
+/* 任务行固定 44px（鱼蛋要求 44~48），条垂直居中 */
+.gantt-row { min-height: 44px; border-bottom: 1px solid var(--ak-rule-subtle); }
+.gantt-lane { min-height: 44px; }
 
 .gantt-bar {
   position: absolute;
-  top: 6px;
+  top: 12px;   /* 44px 行高里居中：(44-20)/2 */
   height: 20px;
   border-radius: 4px;
   padding: 0 6px;
@@ -449,9 +451,9 @@
 .gantt-panel.is-narrow .gantt-btn,
 .gantt-panel.is-narrow .gantt-seg-btn,
 .gantt-panel.is-narrow .gantt-chip,
-.gantt-panel.is-narrow .gantt-row { min-height: 38px; }
-.gantt-panel.is-narrow .gantt-lane { min-height: 38px; }
-.gantt-panel.is-narrow .gantt-bar { top: 9px; }
+.gantt-panel.is-narrow .gantt-row { min-height: 48px; }
+.gantt-panel.is-narrow .gantt-lane { min-height: 48px; }
+.gantt-panel.is-narrow .gantt-bar { top: 14px; }  /* 48px 行高里居中 */
 .gantt-panel.is-narrow .gantt-legend-key { font-size: 0.9em; }
 .gantt-panel.is-narrow .gantt-input,
 .gantt-panel.is-narrow .gantt-date-jump { font-size: 16px; padding: 5px 8px; max-width: none; }
@@ -499,3 +501,11 @@
 .gantt-color-dot.cat-c-slate    { background: #94a3b8; }
 .gantt-color-dot.cat-c-teal     { background: #2dd4bf; }
 .gantt-color-dot.cat-c-orange   { background: #fb923c; }
+
+/* 模态窗口适应内容：宿主抽屉在桌面展开态默认撑满视口，甘特图内容少时底部留大片空白。
+   这里只在「含甘特图面板 + 非窄屏」时把抽屉高度改为内容高度，上限 88vh。 */
+.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) {
+  bottom: auto !important;
+  height: auto !important;
+  max-height: 88vh;
+}
