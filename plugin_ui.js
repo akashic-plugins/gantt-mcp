@@ -1334,7 +1334,8 @@ function mount(host, context) {
     }
     const ganttRoot = renderGantt(state, expanded);
     root.append(ganttRoot);
-    if (state.selected) root.append(renderPopover(state.selected, state, () => { state.selected = null; state.draw(); }));
+    // 详情挂在 .gantt-root 上（不是 panel），这样 absolute 定位相对时间轴区域，高度跟随内容区
+    if (state.selected) ganttRoot.append(renderPopover(state.selected, state, () => { state.selected = null; state.draw(); }));
     if (state.showCatMgr) root.append(renderCatManager(state));
     host.replaceChildren(root);
     ganttRoot._applyScroll?.();
