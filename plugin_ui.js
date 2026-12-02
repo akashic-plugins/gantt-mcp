@@ -1362,7 +1362,9 @@ function mount(host, context) {
     // 详情挂在 .gantt-root 上（不是 panel），这样 absolute 定位相对时间轴区域，高度跟随内容区
     ganttRoot.classList.toggle("has-detail", !!state.selected);
     if (state.selected) ganttRoot.append(renderPopover(state.selected, state, () => {
-      pinScrollLeft(state);
+      // 窄屏详情是整页视图，此时 .gantt-main 隐藏、scrollLeft 读出来是 0，
+      // 重新 pin 会把打开前的锚点冲掉，所以只在分栏态重算。
+      if (!state.narrow) pinScrollLeft(state);
       state.selected = null;
       state.draw();
     }));
