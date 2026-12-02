@@ -298,7 +298,8 @@ function calColor(ev) { return PALETTE.indexOf(ev.color) >= 0 ? ev.color : "sky"
 
 // 容器宽度换算成“一屏”的天数（至少 1 天）；viewportW 由 draw 用面板宽度更新。
 function screenDaysOf(state, pxPerDay) {
-  const w = state.viewportW || (state.scrollEl && state.scrollEl.clientWidth) || 900;
+  // 固定用面板宽度：右侧详情分栏只改变可视宽度，不能让视口跨度（= 缩放档位）跟着变
+  const w = state.viewportW || 900;
   return Math.max(1, w / Math.max(0.5, pxPerDay));
 }
 
@@ -1189,6 +1190,13 @@ function watchPanelSize(host, state, isNarrow) {
 }
 
 // 面板动作集合：导航、排序、增删改都走这里，便于渲染层只关心调用。
+// 把当前横向位置固化为「左边缘日期」锚点：分栏开关改变可视宽度时位置不漂移。
+function pinScrollLeft(state) {
+  const sc = state.scrollEl;
+  if (!sc || !(state.curPxPerDay > 0) || state.curRangeStartMs == null) return;
+  state.scrollAnchor = { type: "left", dateMs: state.curRangeStartMs + (sc.scrollLeft / state.curPxPerDay) * DAY_MS };
+}
+
 function buildActions(state, { ensureWindowCovers, query }) {
   return {
     refresh: () => ensureWindowCovers(true),
@@ -1240,7 +1248,10 @@ function buildActions(state, { ensureWindowCovers, query }) {
       writeOrder(state.order);
       state.draw();
     },
-    select: (ev) => { state.selected = ev; state.draw(); },
+    select: (ev) => {
+      pinScrollLeft(state);
+      state.selected = ev; state.draw();
+    },
     edit: (ev) => {
       if (isBuiltinEvent(ev)) { state.selected = ev; state.draw(); return; }
       state.editing = ev; state.selected = null; state.showForm = true; state.notice = null; state.draw();
@@ -1349,7 +1360,11 @@ function mount(host, context) {
     const ganttRoot = renderGantt(state, expanded);
     root.append(ganttRoot);
     // 详情挂在 .gantt-root 上（不是 panel），这样 absolute 定位相对时间轴区域，高度跟随内容区
-    if (state.selected) ganttRoot.append(renderPopover(state.selected, state, () => { state.selected = null; state.draw(); }));
+    if (state.selected) ganttRoot.append(renderPopover(state.selected, state, () => {
+      pinScrollLeft(state);
+      state.selected = null;
+      state.draw();
+    }));
     if (state.showCatMgr) root.append(renderCatManager(state));
     host.replaceChildren(root);
     ganttRoot._applyScroll?.();
