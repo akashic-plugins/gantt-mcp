@@ -483,9 +483,6 @@
 .gantt-panel.is-narrow .gantt-root { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .gantt-panel.is-narrow .gantt-scroll { max-height: none; height: auto; flex: 1 1 auto; min-height: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 /* 抽屉 body 给的是可见高度，让 panel 撑满它、内部用 flex 分配，底部滚动条留在视野内 */
-/* 宿主 .plugin-ui-host 的高度是内容撑出来的，子元素 height:100% 会退化成 auto，
-   面板就被内容顶出抽屉、底部被裁。这里把宿主高度钉回抽屉可用高度。 */
-.plugin-ui-host:has(> .gantt-panel.is-narrow) { height: 100%; min-height: 0; }
 .gantt-panel.is-narrow { height: 100%; max-height: 100%; box-sizing: border-box; overflow: hidden; }
 .gantt-panel.is-narrow .gantt-hscroll { height: 10px; }
 .gantt-panel.is-narrow .gantt-toolbar { gap: 4px; }

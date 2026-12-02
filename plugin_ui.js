@@ -1366,6 +1366,14 @@ function mount(host, context) {
       state.draw();
     }));
     if (state.showCatMgr) root.append(renderCatManager(state));
+    // 窄屏：宿主高度由内容撑出，height:100% 会退化成 auto，详情会把面板顶出抽屉被裁。
+    // 这里按宿主父级的可用高度把面板钉死，详情只在剩余空间里滚动。
+    if (state.narrow) {
+      const avail = host.parentElement ? host.parentElement.clientHeight : 0;
+      if (avail > 120) root.style.height = `${avail}px`;
+    } else {
+      root.style.height = "";
+    }
     host.replaceChildren(root);
     ganttRoot._applyScroll?.();
     // 视口范围随宽度/缩放/焦点变化，缓存没覆盖就补拉；按 key 去重 + 去抖，避免连发多次请求。
