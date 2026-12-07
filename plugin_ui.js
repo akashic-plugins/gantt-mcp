@@ -533,9 +533,12 @@ function buildLegend(state, inView) {
       state.draw();
     }));
   }
-  legend.append(btn("gantt-chip gantt-cat-add", "＋", () => {
+  const catAddBtn = btn("gantt-chip gantt-cat-add", "＋", () => {
+    if (!state.narrow) pinScrollLeft(state);
+    state.catMgrAnchor = catAddBtn;
     state.showCatMgr = true; state.catMgrDraft = null; state.skipDraft = true; state.draw();
-  }, { "aria-label": "管理分类", title: "新建 / 编辑分类" }));
+  }, { "aria-label": "管理分类", title: "新建 / 编辑分类" });
+  legend.append(catAddBtn);
   // 说明文字并进图例同一行（靠右），省掉一整行高度
   legend.append(h("span", "gantt-legend-key", "圆点=日历归属 · 条底色=分类"));
   return legend;
@@ -728,6 +731,10 @@ function attachScrollController(state, root, scroll, range, dateInput) {
   const applyScroll = (scrollEl) => {
     if (!scrollEl || !scrollEl.isConnected) return;
     const anchor = state.scrollAnchor;
+    if (typeof window !== "undefined" && window.__ganttPinLog) {
+      console.log("[apply]", anchor ? anchor.type : null, "anchorMs", anchor ? anchor.dateMs : null,
+        "startMs", range.start.getTime(), "px", range.pxPerDay, "clientW", scrollEl.clientWidth);
+    }
     if (anchor) {
       const targetDays = (anchor.dateMs - range.start.getTime()) / DAY_MS;
       const rawX = targetDays * range.pxPerDay;
@@ -736,6 +743,11 @@ function attachScrollController(state, root, scroll, range, dateInput) {
         : Math.max(0, rawX);
       const maxX = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
       scrollEl.scrollLeft = Math.min(maxX, targetX);
+      if (typeof window !== "undefined" && window.__ganttPinLog) {
+        console.log("[apply-out]", "targetDays", Math.round(targetDays * 100) / 100,
+          "rawX", Math.round(rawX), "targetX", Math.round(targetX), "maxX", Math.round(maxX),
+          "left", Math.round(scrollEl.scrollLeft));
+      }
     }
     scrollEl.scrollTop = state.scrollTop || 0;
   };
@@ -853,6 +865,9 @@ function attachScrollController(state, root, scroll, range, dateInput) {
 
 function renderGantt(state, expanded) {
   const root = h("div", "gantt-root");
+  // 记下本次渲染实际用的 focusDate：滚动后 checkEdgeAndFocus 会提前改 focusDate，
+  // 而 pin 出来的锚点是按上一次渲染的 range 算的，两边不一致会把位置 clamp 成 0。
+  state.rangeFocus = state.focusDate;
   const range = spanOf(state);
   const totalDays = Math.max(1, diffDays(range.start, range.end));
   const trackW = Math.ceil(totalDays * range.pxPerDay);
@@ -1276,60 +1291,188 @@ function colorPicker(current, onChange) {
 }
 
 // 分类管理弹窗：新建（名字+颜色）+ 逐条重命名/换色/删除。
-function renderCatManager(state) {
-  const box = h("div", "gantt-popover gantt-catmgr");
-  const mgrDraft = state.catMgrDraft;
-  const close = () => {
-    state.showCatMgr = false; state.catMgrDraft = null; state.skipDraft = true; state.draw();
-  };
-  box.append(btn("gantt-pop-close", "\u00d7", close));
-  box.append(h("strong", "gantt-pop-title", "\u7ba1\u7406\u5206\u7c7b"));
+function closeCatManager(state) {
+  if (!state.narrow) pinScrollLeft(state);
+  state.showCatMgr = false;
+  state.catMgrDraft = null;
+  state.skipDraft = true;
+  state.catMgrAnchor = null;
+  state.draw();
+}
 
+// 分类管理浮层：锚定在分类栏「＋」按钮正下方，覆盖在表体上，不改变布局。
+function placeCatManager(box, anchorEl, panel) {
+  if (!box || !panel) return;
+  const place = () => {
+    if (!box.isConnected || !panel.isConnected) return;
+    const p = panel.getBoundingClientRect();
+    if (p.width < 40) return;
+    const a = anchorEl && anchorEl.isConnected
+      ? anchorEl.getBoundingClientRect()
+      : { left: p.left + 12, top: p.top + 110, bottom: p.top + 140 };
+    const width = Math.min(320, Math.max(280, p.width - 24));
+    box.style.width = `${Math.round(width)}px`;
+    const minLeft = p.left + 8;
+    const maxLeft = Math.min(p.right, window.innerWidth) - width - 8;
+    const left = Math.max(minLeft, Math.min(a.left, maxLeft));
+    box.style.left = `${Math.round(left)}px`;
+
+    const boxH = box.offsetHeight || 320;
+    const spaceBelow = window.innerHeight - a.bottom - 12;
+    const spaceAbove = a.top - 12;
+    // 优先向下展开；下方放不下且上方更宽裕时向上翻。
+    if (spaceBelow >= Math.min(boxH, 200) || spaceBelow >= spaceAbove) {
+      box.style.top = `${Math.round(a.bottom + 6)}px`;
+      box.style.maxHeight = `${Math.round(Math.max(160, Math.min(spaceBelow, 460)))}px`;
+    } else {
+      box.style.top = `${Math.round(Math.max(8, a.top - Math.min(boxH, spaceAbove) - 6))}px`;
+      box.style.maxHeight = `${Math.round(Math.max(160, Math.min(spaceAbove, 460)))}px`;
+    }
+  };
+  place();
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(place);
+  setTimeout(place, 60);
+}
+
+// 迷你色板：点行首色点时弹出，选完立即保存。
+function openMiniPalette(anchorEl, current, onPick) {
+  const pop = h("div", "gantt-mini-palette");
+  const onDoc = (e) => {
+    if (!pop.contains(e.target) && e.target !== anchorEl) close();
+  };
+  const close = () => {
+    pop.remove();
+    document.removeEventListener("pointerdown", onDoc, true);
+  };
+  for (const c of PALETTE) {
+    pop.append(btn("gantt-color-dot cat-c-" + c + (c === current ? " is-on" : ""), "", () => {
+      close();
+      onPick(c);
+    }, { "aria-label": "颜色 " + c, title: c }));
+  }
+  document.body.append(pop);
+  const r = anchorEl.getBoundingClientRect();
+  const w = pop.offsetWidth || 200;
+  pop.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - w - 8)))}px`;
+  pop.style.top = `${Math.round(Math.min(r.bottom + 6, window.innerHeight - 60))}px`;
+  setTimeout(() => document.addEventListener("pointerdown", onDoc, true), 0);
+  return pop;
+}
+
+// 某个分类下的日程数（全量，不受视口裁剪影响）。
+function catCountOf(state, catId) {
+  let n = 0;
+  for (const ev of state.data?.events ?? []) {
+    if (categoryOf(ev).id === catId) n += 1;
+  }
+  return n;
+}
+
+function renderCatManager(state) {
+  const box = h("div", "gantt-popover gantt-catmgr gantt-catmgr-anchored");
+  const mgrDraft = state.catMgrDraft;
+
+  const head = h("div", "gantt-catmgr-head");
+  head.append(h("strong", "gantt-pop-title", "管理分类"));
+  head.append(btn("gantt-pop-close", "\u00d7", () => closeCatManager(state)));
+  box.append(head);
+
+  // 新建区：固定，不参与列表滚动
   const newRow = h("div", "gantt-catmgr-new");
   const nameInp = document.createElement("input");
   nameInp.type = "text"; nameInp.className = "gantt-input gantt-cat-name";
-  nameInp.placeholder = "\u5206\u7c7b\u540d\u79f0\uff0c\u5982 \u8bba\u6587"; nameInp.maxLength = 40;
+  nameInp.placeholder = "分类名称，如 论文"; nameInp.maxLength = 40;
   nameInp.value = mgrDraft?.newName || "";
   const createPicker = colorPicker(mgrDraft?.newColor || PALETTE[4], null);
-  const addBtn = btn("gantt-btn gantt-catmgr-add", "\u6dfb\u52a0", () => {
+  const submitNew = () => {
     const name = (nameInp.value || "").trim();
     if (!name) return;
     newCustomCat(name, createPicker.value());
     state.catMgrDraft = null; state.skipDraft = true;
     state.draw();
+  };
+  nameInp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitNew(); }
   });
+  const addBtn = btn("gantt-btn gantt-catmgr-add", "添加", submitNew);
   newRow.append(nameInp, createPicker.el, addBtn);
-  box.append(h("div", "gantt-catmgr-label", "\u65b0\u5efa\u5206\u7c7b"));
+  box.append(h("div", "gantt-catmgr-label", "新建分类"));
   box.append(newRow);
 
-  box.append(h("div", "gantt-catmgr-label", "\u5df2\u6709\u5206\u7c7b\uff08\u6539\u540d / \u6362\u8272\uff09"));
+  // 列表区：只在内部滚动
   const list = h("div", "gantt-catmgr-list");
   for (const cat of allCategories()) {
     if (cat.id === "none") continue;
-    const itemDraft = mgrDraft?.items?.[cat.id];
-    const row = h("div", "gantt-catmgr-item");
-    row._catId = cat.id;
+    const cnt = catCountOf(state, cat.id);
+    const row = h("div", "gantt-catrow");
     row.setAttribute("data-cat-id", cat.id);
-    const inp = document.createElement("input");
-    inp.type = "text"; inp.className = "gantt-input"; inp.maxLength = 40;
-    inp.value = itemDraft ? itemDraft.label : cat.label;
-    const picker = colorPicker(itemDraft?.color || cat.color, null);
-    const save = btn("gantt-btn gantt-catmgr-save", "\u4fdd\u5b58", () => {
-      if (saveCategory(cat.id, inp.value, picker.value())) {
-        if (state.catMgrDraft?.items) delete state.catMgrDraft.items[cat.id];
-        state.notice = { text: "\u5206\u7c7b\u5df2\u66f4\u65b0", bad: false };
+
+    // 行首色点：点开迷你色板，选完立即保存
+    const dot = btn("gantt-color-dot gantt-catrow-dot cat-c-" + cat.color, "", () => {
+      openMiniPalette(dot, cat.color, (c) => {
+        if (saveCategory(cat.id, cat.label, c)) {
+          state.notice = { text: "分类颜色已更新", bad: false };
+          state.draw();
+        }
+      });
+    }, { "aria-label": "修改颜色", title: "修改颜色" });
+    row.append(dot);
+
+    // 内联改名：点击名称转输入框，Enter/失焦保存，Esc 取消
+    const nameEl = h("span", "gantt-catrow-name", cat.label);
+    nameEl.setAttribute("title", "点击改名");
+    nameEl.addEventListener("click", () => {
+      if (row.querySelector(".gantt-catrow-input")) return;
+      const inp = document.createElement("input");
+      inp.type = "text"; inp.className = "gantt-input gantt-catrow-input";
+      inp.value = cat.label; inp.maxLength = 40;
+      let done = false;
+      const commit = () => {
+        if (done) return;
+        done = true;
+        const v = (inp.value || "").trim();
+        if (v && v !== cat.label && saveCategory(cat.id, v, cat.color)) {
+          state.notice = { text: "分类已更新", bad: false };
+        }
         state.draw();
-      }
+      };
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); commit(); }
+        else if (e.key === "Escape") { e.preventDefault(); done = true; state.draw(); }
+      });
+      inp.addEventListener("blur", commit);
+      nameEl.replaceWith(inp);
+      inp.focus(); inp.select();
     });
-    row.append(inp, picker.el, save);
-    if (!isBuiltinCat(cat.id)) {
-      row.append(btn("gantt-btn gantt-catmgr-del", "\u5220\u9664", () => {
-        removeCustomCat(cat.id);
-        if (state.hidden.delete(cat.id)) writeHidden(state.hidden);
-        if (state.catMgrDraft?.items) delete state.catMgrDraft.items[cat.id];
-        state.draw();
-      }));
+    row.append(nameEl);
+
+    row.append(h("span", "gantt-catrow-count", String(cnt)));
+
+    // 删除：只对自定义分类开放；有日程时先确认，说明会归入「无分类」
+    if (isBuiltinCat(cat.id)) {
+      list.append(row);
+      continue;
     }
+    const del = btn("gantt-catrow-del", "\u00d7", () => {
+      if (cnt > 0 && !row.querySelector(".gantt-catrow-confirm")) {
+        const confirm = h("div", "gantt-catrow-confirm");
+        confirm.append(h("span", "gantt-catrow-confirm-text",
+          `该分类下有 ${cnt} 条日程，删除后归入「无分类」`));
+        confirm.append(btn("gantt-btn gantt-catrow-del-ok", "删除", () => {
+          removeCustomCat(cat.id);
+          if (state.hidden.delete(cat.id)) writeHidden(state.hidden);
+          state.draw();
+        }));
+        confirm.append(btn("gantt-catrow-cancel", "取消", () => confirm.remove()));
+        row.append(confirm);
+        return;
+      }
+      removeCustomCat(cat.id);
+      if (state.hidden.delete(cat.id)) writeHidden(state.hidden);
+      state.draw();
+    }, { "aria-label": "删除分类", title: "删除分类" });
+    row.append(del);
+
     list.append(row);
   }
   box.append(list);
@@ -1379,6 +1522,7 @@ function createInitialState(host, isNarrow) {
     notice: null,
     selected: null,
     showCatMgr: false,
+    catMgrCleanup: null,
     draw: () => {},
     actions: {},
   };
@@ -1419,6 +1563,9 @@ function watchPanelSize(host, state, isNarrow) {
 // 面板动作集合：导航、排序、增删改都走这里，便于渲染层只关心调用。
 // 把当前横向位置固化为「左边缘日期」锚点：分栏开关改变可视宽度时位置不漂移。
 function pinScrollLeft(state) {
+  // 还原到上次渲染用的焦点日期，保证 draw 时 spanOf 生成同一个 range，
+  // 锚点日期才能落在区间内（否则滚动后 checkEdgeAndFocus 提前右移 range，位置被 clamp 成 0）。
+  if (state.rangeFocus) state.focusDate = state.rangeFocus;
   const sc = state.scrollEl;
   if (!sc || !(state.curPxPerDay > 0) || state.curRangeStartMs == null) return;
   state.scrollAnchor = { type: "left", dateMs: state.curRangeStartMs + (sc.scrollLeft / state.curPxPerDay) * DAY_MS };
@@ -1573,6 +1720,7 @@ function mount(host, context) {
 
   function draw() {
     if (!alive) return;
+    if (state.catMgrCleanup) state.catMgrCleanup();
     invalidateCats();
     // 主动重置表单/弹窗的那次 draw 不做草稿捕获，否则会把旧输入又抓回来
     if (state.skipDraft) state.skipDraft = false;
@@ -1605,7 +1753,41 @@ function mount(host, context) {
       state.selected = null;
       state.draw();
     }));
-    if (state.showCatMgr) root.append(renderCatManager(state));
+    if (state.showCatMgr) {
+      const mgr = renderCatManager(state);
+      root.append(mgr);
+      placeCatManager(mgr, root.querySelector(".gantt-cat-add"), root);
+      // 外部点击 / Esc 关闭。延迟一帧注册，避免打开它的那次 pointerdown 立刻把浮层关掉。
+      const onDown = (e) => {
+        if (!mgr.isConnected) return;
+        if (mgr.contains(e.target)) return;
+        if (e.target.closest && e.target.closest(".gantt-cat-add")) return;
+        // 编辑态防误关：输入框聚焦中、或新建框里有未提交文本时，忽略外部点击
+        const active = document.activeElement;
+        if (active && mgr.contains(active)
+          && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return;
+        const draftInput = mgr.querySelector(".gantt-cat-name");
+        if (draftInput && draftInput.value.trim()) return;
+        closeCatManager(state);
+      };
+      // Esc 走捕获阶段并截断，否则宿主的全局 Esc（关抽屉）会先把整个面板收掉。
+      const onKey = (e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        e.preventDefault();
+        closeCatManager(state);
+      };
+      const timer = setTimeout(() => {
+        document.addEventListener("pointerdown", onDown, true);
+        document.addEventListener("keydown", onKey, true);
+      }, 0);
+      state.catMgrCleanup = () => {
+        clearTimeout(timer);
+        document.removeEventListener("pointerdown", onDown, true);
+        document.removeEventListener("keydown", onKey, true);
+        state.catMgrCleanup = null;
+      };
+    }
     if (!state.narrow) root.style.height = "";
     host.replaceChildren(root);
 

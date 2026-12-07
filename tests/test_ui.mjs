@@ -69,6 +69,9 @@ class FakeElement {
     this.append(...nodes);
   }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  getBoundingClientRect() {
+    return { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0 };
+  }
   getAttribute(k) { return this.attrs.get(k) ?? null; }
   addEventListener(type, fn) {
     if (!this.listeners.has(type)) this.listeners.set(type, []);
@@ -108,6 +111,8 @@ function installFakeDom() {
     // SVG 图标走 createElementNS，用同一套 FakeElement 即可
     createElementNS: (_ns, tag) => new FakeElement(tag),
     activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
   };
   globalThis.window = {
     innerWidth: 1200,
@@ -566,7 +571,7 @@ test("legend uses cat-c-* colors and deleting hidden custom category cleans hidd
   mgr.querySelector(".gantt-cat-name").value = "论文";
   mgr.querySelector(".gantt-catmgr-add").click();
 
-  const pickerRow = h.host.querySelector(".gantt-catmgr-item");
+  const pickerRow = h.host.querySelector(".gantt-catrow");
   assert.ok(pickerRow);
   // 切到图例隐藏"论文"需要它当前有计数或通过 hidden 模拟；直接隐藏自定义分类 id 再删除
   const customChipBefore = h.host.querySelectorAll(".gantt-chip").find((c) => c.textContent.startsWith("论文"));
@@ -587,7 +592,7 @@ test("legend uses cat-c-* colors and deleting hidden custom category cleans hidd
   assert.ok(h2.host.querySelectorAll(".gantt-chip").some((c) => c.textContent.startsWith("论文")));
 
   h2.host.querySelector(".gantt-cat-add").click();
-  const delBtn = h2.host.querySelector(".gantt-catmgr-del");
+  const delBtn = h2.host.querySelector(".gantt-catrow-del");
   delBtn.click();
   assert.equal(h2.host.querySelectorAll(".gantt-chip").some((c) => c.textContent.startsWith("论文")), false);
   assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("akashic.gantt.hidden-cats.v1")), []);
