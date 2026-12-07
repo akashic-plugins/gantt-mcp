@@ -427,5 +427,115 @@ class GanttBackendTests(unittest.TestCase):
         })
         self.assertEqual(len(long_body["description"]), 1200)
 
+    def test_color_key_prefers_google_background_color(self) -> None:
+        # 有 backgroundColor 时按真实选色映射到最近色板；无 backgroundColor 时查 _GOOGLE_COLOR_MAP，3 和 11 不再撞色
+        self.assertEqual(plugin._color_key("c1", "11", "#fb7185"), "rose")
+        self.assertEqual(plugin._color_key("c1", "3", "#38bdf8"), "sky")
+        self.assertEqual(plugin._color_key("c1", None, "#3b82f6"), "sky")
+        self.assertEqual(plugin._color_key("c1", "11"), "rose")
+        self.assertEqual(plugin._color_key("c1", "3"), "lavender")
+        self.assertNotEqual(plugin._color_key("c1", "3"), plugin._color_key("c1", "11"))
+        self.assertEqual(plugin._color_key("c1", None), plugin._color_key("c1", None))
+        self.assertIsNone(plugin._parse_hex_color("#12345"))
+        self.assertIsNone(plugin._parse_hex_color(None))
+
+    def test_token_path_prefers_runtime_workspace(self) -> None:
+        class _Runtime:
+            def __init__(self, ws: Path) -> None:
+                self.workspace = ws
+
+        class _CtxWithRuntime:
+            def __init__(self, ws: Path) -> None:
+                self.runtime = _Runtime(ws)
+                self.data_root = "/wrong/layout/gantt"
+
+        ws = self.workspace / "alt-ws"
+        self.assertEqual(plugin._token_path(_CtxWithRuntime(ws)), ws / plugin.TOKEN_REL)
+
+    def test_update_and_delete_reject_unknown_calendar(self) -> None:
+        source = plugin.GanttSource()
+        source._calendars = [{"id": "primary", "name": "主", "primary": True, "color": "sky"}]
+        with self.assertRaises(plugin.PluginUiRpcInvalidRequest):
+            plugin._update_event(self.ctx, source, {
+                "calendar_id": "someone-else",
+                "event_id": "ev1",
+                "summary": "改期",
+                "all_day": True,
+                "start": "2026-12-05",
+                "end": "2026-12-05",
+            })
+        with self.assertRaises(plugin.PluginUiRpcInvalidRequest):
+            plugin._delete_event(self.ctx, source, {
+                "calendar_id": "someone-else",
+                "event_id": "ev1",
+            })
+
+    def test_authorized_json_retries_once_after_401(self) -> None:
+        calls: list[str] = []
+
+        def fake_token(ctx, *, force_refresh: bool = False) -> str:
+            return "new" if force_refresh else "old"
+
+        def fake_http(url, *, method: str = "GET", body=None, headers=None, **kwargs):
+            calls.append(headers["Authorization"])
+            if len(calls) == 1:
+                raise plugin._ApiHttpError(401, "expired")
+            return {"id": "ev-new"}
+
+        with patch.object(plugin, "_access_token", side_effect=fake_token), \
+             patch.object(plugin, "_http_json", side_effect=fake_http):
+            out = plugin._authorized_json(self.ctx, "https://example.invalid/events",
+                                          method="POST", body=b"{}")
+        self.assertEqual(out, {"id": "ev-new"})
+        self.assertEqual(calls, ["Bearer old", "Bearer new"])
+
+    def test_summary_badge_excludes_builtin_holidays(self) -> None:
+        registered = []
+
+        class FakeSlots:
+            async def register_plugin_ui(self, ui_ctx, definition, *, query):
+                registered.append((definition, query))
+                return "undo"
+
+        class FakeApplyCtx:
+            def __init__(self, workspace: Path) -> None:
+                self.data_root = str(workspace / "plugin-data" / "gantt-github")
+                self._slots = FakeSlots()
+
+            def require(self, key):
+                return self._slots
+
+            async def inject(self, deps, fn, *, name=""):
+                await fn(self)
+                return "handle"
+
+        today = datetime.now(plugin.BEIJING).date()
+
+        def fake_http(url, *, method: str = "GET", body=None, **kwargs):
+            if "zh-cn.china" in url:
+                return {"items": []}
+            if url.endswith("/calendarList"):
+                return {"items": [{"id": "primary", "summary": "主日历", "primary": True}]}
+            if "/events?" in url:
+                return {"items": [{
+                    "id": "ev1",
+                    "summary": "周会",
+                    "start": {"dateTime": f"{today.isoformat()}T02:00:00+08:00"},
+                    "end": {"dateTime": f"{today.isoformat()}T03:00:00+08:00"},
+                }]}
+            return {}
+
+        async def scenario():
+            with patch.object(plugin, "_http_json", side_effect=fake_http):
+                await plugin.apply(FakeApplyCtx(self.workspace))
+                _defn, query = registered[0]
+                return await query("summary", {}, session_id=None, turn_id=None)
+
+        res = asyncio.run(scenario())
+        self.assertTrue(res["ready"])
+        # 默认窗口里通常还落着内置节假日，badge 只数真实日程
+        self.assertEqual(res["badge"]["text"], "1")
+
+
 if __name__ == "__main__":
     unittest.main()

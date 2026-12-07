@@ -34,6 +34,26 @@ CALENDAR_API = "https://www.googleapis.com/calendar/v3"
 logger = logging.getLogger(__name__)
 TOKEN_REL = Path("plugin-data") / "calendar-github" / ".gcp-saved-tokens.json"
 PALETTE = ("sky", "sage", "lavender", "sand", "rose", "slate", "teal", "orange")
+# 与 plugin_ui.css 里 cal-c-*/cat-c-* 的基色一致，用来把 Google 的 backgroundColor 映射到最近色板。
+PALETTE_HEX = {
+    "sky": (0x38, 0xBD, 0xF8),
+    "sage": (0x34, 0xD3, 0x99),
+    "lavender": (0xA7, 0x8B, 0xFA),
+    "sand": (0xFB, 0xBF, 0x24),
+    "rose": (0xFB, 0x71, 0x85),
+    "slate": (0x94, 0xA3, 0xB8),
+    "teal": (0x2D, 0xD4, 0xBF),
+    "orange": (0xFB, 0x92, 0x3C),
+}
+# Google Calendar calendarList colorId (1..24) 映射，与 calendar 插件保持一致
+_GOOGLE_COLOR_MAP: dict[str, str] = {
+    "1": "lavender", "2": "sage", "3": "lavender", "4": "rose",
+    "5": "sand", "6": "orange", "7": "teal", "8": "slate",
+    "9": "sky", "10": "sage", "11": "rose", "12": "sage",
+    "13": "teal", "14": "sky", "15": "sky", "16": "lavender",
+    "17": "lavender", "18": "rose", "19": "sand", "20": "orange",
+    "21": "slate", "22": "rose", "23": "lavender", "24": "slate",
+}
 BEIJING = timezone(timedelta(hours=8))  # 全插件统一用北京时间：派生字段、排序、创建都按 UTC+8
 
 # 视口驱动的时间窗口：按需拉取请求视口 [start, end] 及其两侧缓冲，支持任意年份跳转。
@@ -92,11 +112,16 @@ class _ApiHttpError(RuntimeError):
 # ---- token 与 Google API -------------------------------------------------
 
 def _token_path(ctx: Context) -> Path:
-    """从自己的 data_root 推算 workspace，再定位 calendar 的令牌文件。"""
-    data_root = Path(ctx.data_root)
-    # data_root = <workspace>/plugin-data/gantt-github；上两级是 workspace。
-    workspace = data_root.parent.parent
-    return workspace / TOKEN_REL
+    """定位 calendar 插件的令牌文件。
+
+    优先用 Core 给的 runtime.workspace；只有在拿不到 runtime 时才从 data_root
+    反推（data_root = <workspace>/plugin-data/gantt-github，上两级是 workspace）。
+    """
+    runtime = getattr(ctx, "runtime", None)
+    workspace = getattr(runtime, "workspace", None)
+    if workspace is None:
+        workspace = Path(ctx.data_root).parent.parent
+    return Path(workspace) / TOKEN_REL
 
 
 def _load_token(path: Path) -> dict[str, object]:
@@ -199,7 +224,33 @@ def _parse_date_prefix(value: object) -> date | None:
         return None
 
 
-def _color_key(cal_id: str, color_id: str | None) -> str:
+def _parse_hex_color(value: object) -> tuple[int, int, int] | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lstrip("#")
+    if len(text) != 6:
+        return None
+    try:
+        return int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16)
+    except ValueError:
+        return None
+
+
+def _color_distance(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
+    return sum((x - y) ** 2 for x, y in zip(a, b))
+
+
+def _color_key(cal_id: str, color_id: str | None, background: str | None = None) -> str:
+    """把一个日历映射到 8 色色板。
+
+    优先用 Google 返回的 backgroundColor（用户在日历设置里真实选的颜色）取最近色板色；
+    其次查 Google colorId 表（1..24，避免 3 与 11 取模撞色）；都没有就按日历 ID 稳定哈希。
+    """
+    rgb = _parse_hex_color(background)
+    if rgb is not None:
+        return min(PALETTE, key=lambda name: _color_distance(rgb, PALETTE_HEX[name]))
+    if color_id and color_id in _GOOGLE_COLOR_MAP:
+        return _GOOGLE_COLOR_MAP[color_id]
     if color_id and color_id.isdigit():
         return PALETTE[int(color_id) % len(PALETTE)]
     digest = hashlib.sha1(cal_id.encode()).digest()[0]
@@ -513,11 +564,12 @@ class GanttSource:
             cal_name = str(item.get("summaryOverride") or item.get("summary") or cal_id).strip()
             raw_color_id = item.get("colorId")
             color_id = str(raw_color_id) if raw_color_id else None
+            background = str(item.get("backgroundColor") or "").strip() or None
             calendars.append({
                 "id": cal_id,
                 "name": cal_name,
                 "primary": primary,
-                "color": _color_key(cal_id, color_id),
+                "color": _color_key(cal_id, color_id, background),
             })
 
         base_params = {
@@ -638,22 +690,60 @@ def _build_event_body(payload: Mapping[str, object]) -> dict[str, object]:
     return body
 
 
+def _authorized_json(ctx: Context, url: str, *, method: str = "GET",
+                     body: bytes | None = None) -> dict[str, object]:
+    """带令牌请求 Google；遇到 401 先强制刷新一次令牌再试。"""
+    token = _access_token(ctx)
+    try:
+        return _http_json(url, method=method, body=body,
+                          headers={"Authorization": f"Bearer {token}"})
+    except _ApiHttpError as error:
+        if error.code != 401:
+            raise
+    token = _access_token(ctx, force_refresh=True)
+    return _http_json(url, method=method, body=body,
+                      headers={"Authorization": f"Bearer {token}"})
+
+
+def _authorized_delete(ctx: Context, url: str) -> None:
+    """DELETE 成功返回空 body，不能用 _http_json 解析；401 同样刷新一次再试。"""
+    for force in (False, True):
+        token = _access_token(ctx, force_refresh=force)
+        req = Request(url, method="DELETE", headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urlopen(req, timeout=20) as response:
+                response.read()  # 成功是 204/空 body，读完即确认
+            return
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")[:300]
+            if error.code == 401 and not force:
+                continue
+            if error.code == 404:
+                raise RuntimeError("日程已不存在（可能已在别处删除）") from error
+            raise RuntimeError(f"删除日程失败：Google 日历 API {error.code}: {detail}") from error
+        except (URLError, TimeoutError) as error:
+            raise RuntimeError(f"删除日程失败：{error}") from error
+
+
+def _require_writable_calendar(source: GanttSource, cal_id: str) -> None:
+    _reject_builtin_calendar(cal_id)
+    known = source.known_calendars()
+    if known and cal_id not in known:
+        raise PluginUiRpcInvalidRequest("所选日历不在列表中，请刷新后重试")
+
+
 def _create_event(ctx: Context, source: GanttSource, payload: Mapping[str, object]) -> dict[str, object]:
     """用 calendar 的令牌在指定日历新建日程；成功后让快照缓存失效。"""
     cal_id = str(payload.get("calendar_id") or "").strip()
     if not cal_id:
         raise PluginUiRpcInvalidRequest("请选择一个日历")
-    _reject_builtin_calendar(cal_id)
-    known = source.known_calendars()
-    if known and cal_id not in known:
-        raise PluginUiRpcInvalidRequest("所选日历不在列表中，请刷新后重试")
+    _require_writable_calendar(source, cal_id)
     body = _build_event_body(payload)
-    token = _access_token(ctx)
-    created = _http_json(
+    created = _authorized_json(
+        ctx,
         f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events",
         method="POST",
         body=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {token}"},
     )
     source.invalidate()
     return {"ok": True, "id": str(created.get("id") or ""), "summary": str(body.get("summary") or "")}
@@ -665,15 +755,10 @@ def _update_event(ctx: Context, source: GanttSource, payload: Mapping[str, objec
     event_id = str(payload.get("event_id") or "").strip()
     if not cal_id or not event_id:
         raise PluginUiRpcInvalidRequest("编辑日程缺少日历或事件 ID")
-    _reject_builtin_calendar(cal_id)
+    _require_writable_calendar(source, cal_id)
     body = _build_event_body(payload)
-    token = _access_token(ctx)
     url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events/{quote(event_id, safe='')}"
-    updated = _http_json(
-        url, method="PATCH",
-        body=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    updated = _authorized_json(ctx, url, method="PATCH", body=json.dumps(body).encode("utf-8"))
     source.invalidate()
     return {"ok": True, "id": str(updated.get("id") or event_id), "summary": str(body.get("summary") or "")}
 
@@ -684,20 +769,9 @@ def _delete_event(ctx: Context, source: GanttSource, payload: Mapping[str, objec
     event_id = str(payload.get("event_id") or "").strip()
     if not cal_id or not event_id:
         raise PluginUiRpcInvalidRequest("删除日程缺少日历或事件 ID")
-    _reject_builtin_calendar(cal_id)
-    token = _access_token(ctx)
+    _require_writable_calendar(source, cal_id)
     url = f"{CALENDAR_API}/calendars/{quote(cal_id, safe='')}/events/{quote(event_id, safe='')}"
-    req = Request(url, method="DELETE", headers={"Authorization": f"Bearer {token}"})
-    try:
-        with urlopen(req, timeout=20) as response:
-            response.read()  # 成功是 204/空 body，读完即确认
-    except HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:300]
-        if error.code == 404:
-            raise RuntimeError("日程已不存在（可能已在别处删除）") from error
-        raise RuntimeError(f"删除日程失败：Google 日历 API {error.code}: {detail}") from error
-    except (URLError, TimeoutError) as error:
-        raise RuntimeError(f"删除日程失败：{error}") from error
+    _authorized_delete(ctx, url)
     source.invalidate()
     return {"ok": True, "id": event_id}
 
@@ -724,7 +798,10 @@ async def apply(ctx: Context) -> None:
         if method == "summary":
             try:
                 data = await source.snapshot(ctx)
-                return {"ready": True, "badge": {"text": str(len(data["events"])), "alert": False}}
+                # badge 只数真实日程，不含内置节假日，和面板"当前视口 N 项"的口径保持一致
+                events = data.get("events") or []
+                count = sum(1 for e in events if e.get("calendar_id") != CN_HOLIDAY_CAL_ID)
+                return {"ready": True, "badge": {"text": str(count), "alert": False}}
             except Exception:
                 return {"ready": False}
         raise PluginUiRpcInvalidRequest(f"gantt 面板不支持的方法：{method}")

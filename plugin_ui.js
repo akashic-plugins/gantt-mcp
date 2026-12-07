@@ -222,6 +222,7 @@ function applyOverride(rule) {
 function newCustomCat(label, color) {
   const clean = String(label || "").trim();
   if (!clean) return null;
+  invalidateCats();
   const slug = clean.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "-").replace(/^-|-$/g, "") || "cat";
   const id = `custom-${slug}`;
   const list = readCustomCats();
@@ -232,10 +233,18 @@ function newCustomCat(label, color) {
   writeCustomCats(list);
   return cat;
 }
-function allCategories() { return [...CAT_RULES.map(applyOverride), ...readCustomCats()]; }
+// 分类列表在一次 draw 内缓存：categoryOf 会对每条带显式分类的事件调用它，
+// 每次都读两遍 localStorage 太浪费。写分类的地方和 draw 开头都会 invalidateCats()。
+let catsCache = null;
+function allCategories() {
+  if (!catsCache) catsCache = [...CAT_RULES.map(applyOverride), ...readCustomCats()];
+  return catsCache;
+}
+function invalidateCats() { catsCache = null; }
 function saveCategory(id, label, color) {
   const clean = String(label || "").trim();
   if (!clean) return false;
+  invalidateCats();
   const builtin = CAT_RULES.some((r) => r.id === id);
   if (builtin) {
     const ov = readCatOverrides();
@@ -252,6 +261,7 @@ function saveCategory(id, label, color) {
   return true;
 }
 function removeCustomCat(id) {
+  invalidateCats();
   if (id.startsWith("custom-")) writeCustomCats(readCustomCats().filter((c) => c.id !== id));
 }
 function isBuiltinCat(id) { return CAT_RULES.some((r) => r.id === id); }
@@ -262,8 +272,18 @@ function isBuiltinEvent(ev) { return String(ev?.calendar_id || "").endsWith("@bu
 // 2. 分类与事件工具
 // ═══════════════════════════════════════════════════════════════════════
 
-function bindOpen(el, ev, state) {
+function bindOpen(el, ev, state, ariaLabel) {
   let timer = null;
+  // 键盘可达：条和行名都能 Tab 到，Enter/空格等同单击
+  el.setAttribute("role", "button");
+  el.tabIndex = 0;
+  if (ariaLabel) el.setAttribute("aria-label", ariaLabel);
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    if (timer) { clearTimeout(timer); timer = null; }
+    state.actions.select(ev);
+  });
   el.addEventListener("click", () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { timer = null; state.actions.select(ev); }, 180);
@@ -447,12 +467,16 @@ function buildToolbar(state, range, rows) {
   const rangeLabel = `${isoDay(range.start).slice(0, 7)} ~ ${isoDay(addDays(range.end, -1)).slice(0, 7)}`;
   const countText = state.loading ? `${rangeLabel} · 加载中…` : `${rangeLabel} · ${rows.length} 项`;
 
-  bar.append(
-    views,
-    nav,
+  // 十个控件按用途分三组：导航 / 缩放 / 操作，组间用细竖线隔开，窄面板折行时也不会糊成一片
+  const zoomGroup = h("div", "gantt-tb-group", null, [
     btn("gantt-btn", "−", () => zoom(-0.2), { "data-tip": "缩小", title: "缩小" }),
     btn("gantt-btn", "+", () => zoom(0.2), { "data-tip": "放大", title: "放大" }),
-    btn("gantt-btn gantt-new", "＋ 新建", () => { state.editing = null; state.showForm = !state.showForm; state.draw(); }),
+  ]);
+  const actionGroup = h("div", "gantt-tb-group", null, [
+    btn("gantt-btn gantt-new", "＋ 新建", () => {
+      state.editing = null; state.showForm = !state.showForm;
+      state.formDraft = null; state.skipDraft = true; state.draw();
+    }),
     btn("gantt-btn gantt-sort", state.sortMode === "manual" ? "排序·手动" : "排序·时间", () => {
       state.sortMode = state.sortMode === "manual" ? "time" : "manual";
       writeSort(state.sortMode);
@@ -461,8 +485,13 @@ function buildToolbar(state, range, rows) {
         writeOrder(state.order);
       }
       state.draw();
-    }, { title: "切换时间/手动排序；手动时拖动左侧圆点调整顺序" }),
+    }, { title: "切换时间/手动排序；手动时拖动左侧标题调整顺序" }),
     btn("gantt-btn", "刷新", () => state.actions.refresh(), { disabled: state.loading ? "disabled" : null }),
+  ]);
+  bar.append(
+    h("div", "gantt-tb-group", null, [views, nav]),
+    zoomGroup,
+    actionGroup,
     h("span", `gantt-count${state.loading ? " is-loading" : ""}`, countText),
   );
   return { bar, dateInput };
@@ -478,24 +507,26 @@ function buildNotice(state) {
 }
 
 // 图例：只统计当前视口内事件，保留已隐藏分类以便恢复；末尾带「＋」管理入口。
-// 无内容时返回 null。
 function buildLegend(state, inView) {
   const legend = h("div", "gantt-legend");
   const counts = new Map();
+  // 每次 draw 重建：删掉的自定义分类不会作为"僵尸 chip"留在图例里
+  const cats = new Map();
   for (const { ev } of inView) {
     const c = categoryOf(ev);
     counts.set(c.id, (counts.get(c.id) || 0) + 1);
-    if (!state.cats.has(c.id)) state.cats.set(c.id, c);
+    cats.set(c.id, c);
   }
-  // 用当前规则同步缓存项（分类改名/换色后要跟着变），并补齐未出现的分类
-  for (const r of allCategories()) state.cats.set(r.id, r);
-  if (!state.cats.has(NO_CAT.id)) state.cats.set(NO_CAT.id, NO_CAT);
+  // 用当前规则同步（分类改名/换色后要跟着变），并补齐未出现的分类
+  for (const r of allCategories()) cats.set(r.id, r);
+  cats.set(NO_CAT.id, NO_CAT);
+  state.cats = cats;
 
-  for (const [id, c] of state.cats) {
+  for (const [id, c] of cats) {
     const cnt = counts.get(id) || 0;
     if (cnt === 0 && !state.hidden.has(id)) continue;
     const on = !state.hidden.has(id);
-    legend.append(btn(`gantt-chip cal-c-${c.color}${on ? "" : " is-off"}`,
+    legend.append(btn(`gantt-chip cat-c-${c.color}${on ? "" : " is-off"}`,
       `${c.label} ${cnt}`, () => {
       if (state.hidden.has(id)) state.hidden.delete(id); else state.hidden.add(id);
       writeHidden(state.hidden);
@@ -503,10 +534,11 @@ function buildLegend(state, inView) {
     }));
   }
   legend.append(btn("gantt-chip gantt-cat-add", "＋", () => {
-    state.showCatMgr = true; state.draw();
+    state.showCatMgr = true; state.catMgrDraft = null; state.skipDraft = true; state.draw();
   }, { "aria-label": "管理分类", title: "新建 / 编辑分类" }));
-  if (!legend.childElementCount) return null;
-  return { legend, key: h("div", "gantt-legend-key", "圆点=日历归属 · 条底色=分类") };
+  // 说明文字并进图例同一行（靠右），省掉一整行高度
+  legend.append(h("span", "gantt-legend-key", "圆点=日历归属 · 条底色=分类"));
+  return legend;
 }
 
 // 时间轴主体：刻度头 + 每事件一行（标题列 sticky，条按视口裁剪）。返回滚动容器。
@@ -527,42 +559,118 @@ function buildTimeline(state, rows, range, trackW, labelW) {
 
   const body = h("div", "gantt-body");
   const todayX = diffDays(range.start, bjToday()) * range.pxPerDay;
-  for (const { ev, bounds } of rows) {
+  const clearDropMarks = () => {
+    for (const el of body.querySelectorAll(".gantt-row-label")) {
+      el.classList.remove("is-drop-target", "is-drop-after");
+    }
+  };
+  const markDropTarget = (fromKey, targetLabel, targetKey) => {
+    clearDropMarks();
+    const fromIdx = rows.findIndex((r) => evKey(r.ev) === fromKey);
+    const toIdx = rows.findIndex((r) => evKey(r.ev) === targetKey);
+    const cls = fromIdx >= 0 && toIdx > fromIdx ? "is-drop-after" : "is-drop-target";
+    targetLabel.classList.add(cls);
+  };
+
+  for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+    const { ev, bounds } = rows[rowIdx];
+    const key = evKey(ev);
     const cat = categoryOf(ev);
     const line = h("div", "gantt-row");
+    line._evKey = key;
     const label = h("div", "gantt-row-label");
     label.style.flexBasis = `${labelW}px`;
     label.style.width = `${labelW}px`;
     const dot = h("span", `gantt-dot cal-c-${calColor(ev)}`);
+    dot._evKey = key;
     const name = h("span", "gantt-row-name", ev.summary);
     label.append(dot, name);
     label.title = `${ev.summary}\n${ev.calendar_name}`;
     name.classList.add("is-clickable");
-    bindOpen(name, ev, state);
+    const a11yLabel = `${ev.summary}，${humanTime(ev)}`;
+    bindOpen(name, ev, state, a11yLabel);
     if (state.sortMode === "manual") {
+      label.classList.add("is-manual");
       dot.classList.add("is-handle");
-      dot.draggable = true;
-      dot.addEventListener("dragstart", (e) => {
-        state.dragKey = evKey(ev);
-        dot.classList.add("is-dragging");
-        if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", evKey(ev)); }
+      dot.setAttribute("role", "button");
+      dot.tabIndex = 0;
+      dot.setAttribute("aria-label", `调整「${ev.summary}」排序，按上下方向键移动`);
+      dot.title = "拖动或按 ↑↓ 调整顺序";
+
+      // 键盘 ↑↓ 移动排序
+      dot.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault();
+        const nextIdx = e.key === "ArrowUp" ? rowIdx - 1 : rowIdx + 1;
+        if (nextIdx < 0 || nextIdx >= rows.length) return;
+        state.focusSortKey = key;
+        state.actions.move(key, evKey(rows[nextIdx].ev));
       });
-      dot.addEventListener("dragend", () => {
+
+      // 触屏 / 触控笔经 Pointer Events 拖手柄排序（避免与标题文字纵向滚动冲突）
+      let ptrId = null;
+      let ptrTarget = null;
+      dot.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "mouse") return;
+        ptrId = e.pointerId;
+        ptrTarget = null;
+        state.dragKey = key;
+        dot.classList.add("is-dragging");
+        dot.setPointerCapture?.(e.pointerId);
+        e.preventDefault();
+      });
+      dot.addEventListener("pointermove", (e) => {
+        if (ptrId == null || e.pointerId !== ptrId) return;
+        let hit = null;
+        for (const rEl of body.querySelectorAll(".gantt-row")) {
+          const rect = rEl.getBoundingClientRect?.();
+          if (rect && e.clientY >= rect.top && e.clientY <= rect.bottom) { hit = rEl; break; }
+        }
+        if (hit && hit._evKey && hit._evKey !== key) {
+          ptrTarget = hit._evKey;
+          const lbl = hit.querySelector(".gantt-row-label");
+          if (lbl) markDropTarget(key, lbl, ptrTarget);
+        } else {
+          ptrTarget = null;
+          clearDropMarks();
+        }
+      });
+      const finishPtr = (e) => {
+        if (ptrId == null || e.pointerId !== ptrId) return;
+        ptrId = null;
         dot.classList.remove("is-dragging");
+        clearDropMarks();
+        const to = ptrTarget;
+        ptrTarget = null;
+        state.dragKey = null;
+        if (to && to !== key) state.actions.move(key, to);
+      };
+      dot.addEventListener("pointerup", finishPtr);
+      dot.addEventListener("pointercancel", finishPtr);
+
+      // 桌面鼠标 HTML5 拖拽：整行标签都可拖，目标面积大
+      label.draggable = true;
+      label.addEventListener("dragstart", (e) => {
+        state.dragKey = key;
+        dot.classList.add("is-dragging");
+        if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", key); }
+      });
+      label.addEventListener("dragend", () => {
+        dot.classList.remove("is-dragging");
+        clearDropMarks();
         state.dragKey = null;
       });
       label.addEventListener("dragover", (e) => {
-        if (!state.dragKey || state.dragKey === evKey(ev)) return;
+        if (!state.dragKey || state.dragKey === key) return;
         e.preventDefault();
-        label.classList.add("is-drop-target");
+        markDropTarget(state.dragKey, label, key);
       });
-      label.addEventListener("dragleave", () => label.classList.remove("is-drop-target"));
+      label.addEventListener("dragleave", () => label.classList.remove("is-drop-target", "is-drop-after"));
       label.addEventListener("drop", (e) => {
         e.preventDefault();
-        label.classList.remove("is-drop-target");
+        clearDropMarks();
         const from = state.dragKey || (e.dataTransfer ? e.dataTransfer.getData("text/plain") : "");
-        const to = evKey(ev);
-        if (from && from !== to) state.actions.move(from, to);
+        if (from && from !== key) state.actions.move(from, key);
         state.dragKey = null;
       });
     }
@@ -594,7 +702,7 @@ function buildTimeline(state, rows, range, trackW, labelW) {
     barEl.style.width = `${barW}px`;
     barEl.title = `${ev.summary}\n${humanTime(ev)}${ev.location ? "\n" + ev.location : ""}`;
     if (barW >= 22) barEl.textContent = String(ev.summary ?? "");
-    bindOpen(barEl, ev, state);
+    bindOpen(barEl, ev, state, a11yLabel);
     lane.append(barEl);
 
     if (todayX >= 0 && todayX <= trackW) {
@@ -760,8 +868,7 @@ function renderGantt(state, expanded) {
   main.append(bar);
   if (state.showForm) main.append(renderForm(state, state.editing, range));
   if (state.notice) main.append(buildNotice(state));
-  const legendParts = buildLegend(state, inView);
-  if (legendParts) main.append(legendParts.legend, legendParts.key);
+  main.append(buildLegend(state, inView));
   const scroll = buildTimeline(state, rows, range, trackW, labelW);
   main.append(scroll);
   attachScrollController(state, main, scroll, range, dateInput);
@@ -797,7 +904,7 @@ function formInitialValues(state, editEv, range) {
 // 分类下拉：只列出已有分类。新建/改名/换色统一走图例栏的「＋」管理弹窗。
 function buildCategoryPicker(state, editEv) {
   const catSel = document.createElement("select");
-  catSel.className = "gantt-input";
+  catSel.className = "gantt-input"; catSel.classList.add("gantt-f-cat");
   const noneOpt = document.createElement("option"); noneOpt.value = "none"; noneOpt.textContent = "无分类";
   catSel.append(noneOpt);
   function fillCatOptions(keep) {
@@ -817,8 +924,11 @@ function buildCategoryPicker(state, editEv) {
 
 // 提交表单：组 payload → create/update → 跳到目标日期。
 async function submitEventForm(state, editEv, f) {
+  // 提交按钮是 type=button，在输入框按 Enter 走 form submit 仍会进来，这里统一挡一次
+  if (state.submitting) return;
   const summary = f.title.value.trim();
   if (!summary) { f.title.focus(); return; }
+  state.submitting = true;
   const category = f.catSel.value;
   const payload = {
     summary,
@@ -841,6 +951,8 @@ async function submitEventForm(state, editEv, f) {
     const targetDay = f.startDate.value;
     state.showForm = false;
     state.editing = null;
+    state.formDraft = null;
+    state.skipDraft = true;
     state.notice = { text: editEv ? `已修改「${summary}」` : `已添加「${summary}」`, bad: false };
     // 新建或改期到其他年份（如 2030）时直接切到目标日期并强制刷新该视口
     state.actions.jumpTo(targetDay, { force: true });
@@ -848,6 +960,85 @@ async function submitEventForm(state, editEv, f) {
     state.notice = { text: `${editEv ? "修改" : "添加"}失败：${String(err?.message || err)}`, bad: true };
     if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = editEv ? "保存修改" : "添加"; }
     state.draw();
+  } finally {
+    state.submitting = false;
+  }
+}
+
+// 表单与分类管理弹窗草稿：draw 会整体重建 DOM，重建前把已输入值与光标存进 state，重建后回填。
+const FORM_FIELDS = ["title", "cal", "allDay", "start", "end", "ts", "te", "loc", "desc", "cat"];
+function formKeyOf(editEv) { return editEv ? evKey(editEv) : "new"; }
+function isInside(node, ancestor) {
+  for (let p = node; p; p = p.parentNode) if (p === ancestor) return true;
+  return false;
+}
+function captureSelection(el) {
+  try {
+    if (el && typeof el.selectionStart === "number") {
+      return { start: el.selectionStart, end: el.selectionEnd ?? el.selectionStart };
+    }
+  } catch {}
+  return null;
+}
+function restoreSelection(el, sel) {
+  try {
+    if (el && sel && typeof el.setSelectionRange === "function") {
+      el.setSelectionRange(sel.start, sel.end);
+    }
+  } catch {}
+}
+function captureDrafts(host, state) {
+  const form = host.querySelector(".gantt-form");
+  if (form && state.showForm) {
+    const f = (name) => form.querySelector(".gantt-f-" + name);
+    const active = document.activeElement;
+    const focusField = active && isInside(active, form)
+      ? FORM_FIELDS.find((n) => active.classList?.contains("gantt-f-" + n)) || ""
+      : "";
+    state.formDraft = {
+      key: formKeyOf(state.editing),
+      title: f("title")?.value ?? "",
+      cal: f("cal")?.value ?? "",
+      allDay: !!f("allDay")?.checked,
+      start: f("start")?.value ?? "",
+      end: f("end")?.value ?? "",
+      ts: f("ts")?.value ?? "",
+      te: f("te")?.value ?? "",
+      loc: f("loc")?.value ?? "",
+      desc: f("desc")?.value ?? "",
+      cat: f("cat")?.value ?? "",
+      focus: focusField,
+      sel: focusField ? captureSelection(active) : null,
+    };
+  } else if (!state.showForm) {
+    state.formDraft = null;
+  }
+
+  const mgr = host.querySelector(".gantt-catmgr");
+  if (mgr && state.showCatMgr) {
+    const active = document.activeElement;
+    const nameInp = mgr.querySelector(".gantt-cat-name");
+    const newColorDot = mgr.querySelector(".gantt-catmgr-new .gantt-color-dot.is-on");
+    const items = {};
+    let focusItem = null;
+    for (const row of mgr.querySelectorAll(".gantt-catmgr-item")) {
+      const id = row._catId || row.getAttribute?.("data-cat-id");
+      if (!id) continue;
+      const inp = row.querySelector(".gantt-input");
+      const dot = row.querySelector(".gantt-color-dot.is-on");
+      items[id] = { label: inp?.value ?? "", color: dot?._color || "" };
+      if (active && inp && active === inp) focusItem = id;
+    }
+    state.catMgrDraft = {
+      newName: nameInp ? nameInp.value : "",
+      newColor: newColorDot?._color || "",
+      items,
+      focus: active && nameInp && active === nameInp
+        ? { kind: "new", sel: captureSelection(nameInp) }
+        : focusItem ? { kind: "item", id: focusItem, sel: captureSelection(active) } : null,
+    };
+  } else if (!state.showCatMgr) {
+    state.catMgrDraft = null;
   }
 }
 
@@ -855,12 +1046,12 @@ function renderForm(state, editEv, range) {
   const editing = !!editEv;
   const form = h("form", "gantt-form");
   const title = document.createElement("input");
-  title.type = "text"; title.className = "gantt-input"; title.placeholder = "日程标题";
+  title.type = "text"; title.className = "gantt-input"; title.classList.add("gantt-f-title"); title.placeholder = "日程标题";
   title.required = true; title.maxLength = 200;
   if (editing) title.value = String(editEv.summary || "");
 
   const calSel = document.createElement("select");
-  calSel.className = "gantt-input";
+  calSel.className = "gantt-input"; calSel.classList.add("gantt-f-cal");
   for (const c of state.data?.calendars ?? []) {
     if (String(c.id).endsWith("@builtin")) continue;
     const o = document.createElement("option");
@@ -872,24 +1063,24 @@ function renderForm(state, editEv, range) {
 
   const { initStart, initEnd, initTS, initTE } = formInitialValues(state, editEv, range);
   const startDate = document.createElement("input");
-  startDate.type = "date"; startDate.className = "gantt-input"; startDate.value = initStart;
+  startDate.type = "date"; startDate.className = "gantt-input"; startDate.classList.add("gantt-f-start"); startDate.value = initStart;
   const allDay = document.createElement("input");
-  allDay.type = "checkbox";
+  allDay.type = "checkbox"; allDay.classList.add("gantt-f-allDay");
   if (editing) allDay.checked = !!editEv.all_day;
   const timeStart = document.createElement("input");
-  timeStart.type = "time"; timeStart.className = "gantt-input"; timeStart.value = initTS;
+  timeStart.type = "time"; timeStart.className = "gantt-input"; timeStart.classList.add("gantt-f-ts"); timeStart.value = initTS;
   const timeEnd = document.createElement("input");
-  timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.value = initTE;
+  timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.classList.add("gantt-f-te"); timeEnd.value = initTE;
   const endDate = document.createElement("input");
-  endDate.type = "date"; endDate.className = "gantt-input"; endDate.value = initEnd;
+  endDate.type = "date"; endDate.className = "gantt-input"; endDate.classList.add("gantt-f-end"); endDate.value = initEnd;
 
   const locInput = document.createElement("input");
-  locInput.type = "text"; locInput.className = "gantt-input"; locInput.placeholder = "地点（可选）";
+  locInput.type = "text"; locInput.className = "gantt-input"; locInput.classList.add("gantt-f-loc"); locInput.placeholder = "地点（可选）";
   locInput.maxLength = 200;
   if (editing && editEv.location) locInput.value = String(editEv.location);
 
   const descInput = document.createElement("textarea");
-  descInput.className = "gantt-input gantt-textarea";
+  descInput.className = "gantt-input gantt-textarea"; descInput.classList.add("gantt-f-desc");
   descInput.placeholder = "备注 / 内容（可选）";
   descInput.rows = 3;
   descInput.maxLength = 1200;
@@ -909,7 +1100,28 @@ function renderForm(state, editEv, range) {
   allDay.addEventListener("change", syncAllDay);
   syncAllDay();
 
+  // 重绘（点事件、切视图、宽度变化、宿主 invalidate）不该丢掉已经输入的内容
+  const draft = state.formDraft && state.formDraft.key === formKeyOf(editEv) ? state.formDraft : null;
+  if (draft) {
+    title.value = draft.title;
+    if (!editing && draft.cal) calSel.value = draft.cal;
+    allDay.checked = draft.allDay;
+    if (draft.start) startDate.value = draft.start;
+    if (draft.end) endDate.value = draft.end;
+    if (draft.ts) timeStart.value = draft.ts;
+    if (draft.te) timeEnd.value = draft.te;
+    locInput.value = draft.loc;
+    descInput.value = draft.desc;
+    if (draft.cat) catSel.value = draft.cat;
+    syncAllDay();
+  }
+
   const fields = { form, title, calSel, allDay, startDate, timeStart, timeEnd, endDate, locInput, descInput, catSel };
+  const submitLabel = state.submitting
+    ? (editing ? "保存中…" : "添加中…")
+    : (editing ? "保存修改" : "添加");
+  const submitBtn = btn("gantt-btn gantt-submit", submitLabel, () => submitEventForm(state, editEv, fields));
+  submitBtn.disabled = !!state.submitting;
   form.append(
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "标题"), title]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "日历"), calSel]),
@@ -921,8 +1133,11 @@ function renderForm(state, editEv, range) {
     h("div", "gantt-form-row gantt-form-row--area", null, [h("label", "gantt-fl", "内容"), descInput]),
     h("div", "gantt-form-row", null, [h("label", "gantt-fl", "分类"), catSel]),
     h("div", "gantt-form-actions", null, [
-      btn("gantt-btn", "取消", () => { state.showForm = false; state.editing = null; state.notice = null; state.draw(); }),
-      btn("gantt-btn gantt-submit", editing ? "保存修改" : "添加", () => submitEventForm(state, editEv, fields)),
+      btn("gantt-btn", "取消", () => {
+        state.showForm = false; state.editing = null; state.notice = null;
+        state.formDraft = null; state.skipDraft = true; state.draw();
+      }),
+      submitBtn,
     ]),
   );
 
@@ -1063,7 +1278,10 @@ function colorPicker(current, onChange) {
 // 分类管理弹窗：新建（名字+颜色）+ 逐条重命名/换色/删除。
 function renderCatManager(state) {
   const box = h("div", "gantt-popover gantt-catmgr");
-  const close = () => { state.showCatMgr = false; state.draw(); };
+  const mgrDraft = state.catMgrDraft;
+  const close = () => {
+    state.showCatMgr = false; state.catMgrDraft = null; state.skipDraft = true; state.draw();
+  };
   box.append(btn("gantt-pop-close", "\u00d7", close));
   box.append(h("strong", "gantt-pop-title", "\u7ba1\u7406\u5206\u7c7b"));
 
@@ -1071,11 +1289,13 @@ function renderCatManager(state) {
   const nameInp = document.createElement("input");
   nameInp.type = "text"; nameInp.className = "gantt-input gantt-cat-name";
   nameInp.placeholder = "\u5206\u7c7b\u540d\u79f0\uff0c\u5982 \u8bba\u6587"; nameInp.maxLength = 40;
-  const createPicker = colorPicker(PALETTE[4], null);
+  nameInp.value = mgrDraft?.newName || "";
+  const createPicker = colorPicker(mgrDraft?.newColor || PALETTE[4], null);
   const addBtn = btn("gantt-btn gantt-catmgr-add", "\u6dfb\u52a0", () => {
     const name = (nameInp.value || "").trim();
     if (!name) return;
     newCustomCat(name, createPicker.value());
+    state.catMgrDraft = null; state.skipDraft = true;
     state.draw();
   });
   newRow.append(nameInp, createPicker.el, addBtn);
@@ -1086,12 +1306,17 @@ function renderCatManager(state) {
   const list = h("div", "gantt-catmgr-list");
   for (const cat of allCategories()) {
     if (cat.id === "none") continue;
+    const itemDraft = mgrDraft?.items?.[cat.id];
     const row = h("div", "gantt-catmgr-item");
+    row._catId = cat.id;
+    row.setAttribute("data-cat-id", cat.id);
     const inp = document.createElement("input");
-    inp.type = "text"; inp.className = "gantt-input"; inp.value = cat.label; inp.maxLength = 40;
-    const picker = colorPicker(cat.color, null);
+    inp.type = "text"; inp.className = "gantt-input"; inp.maxLength = 40;
+    inp.value = itemDraft ? itemDraft.label : cat.label;
+    const picker = colorPicker(itemDraft?.color || cat.color, null);
     const save = btn("gantt-btn gantt-catmgr-save", "\u4fdd\u5b58", () => {
       if (saveCategory(cat.id, inp.value, picker.value())) {
+        if (state.catMgrDraft?.items) delete state.catMgrDraft.items[cat.id];
         state.notice = { text: "\u5206\u7c7b\u5df2\u66f4\u65b0", bad: false };
         state.draw();
       }
@@ -1100,6 +1325,8 @@ function renderCatManager(state) {
     if (!isBuiltinCat(cat.id)) {
       row.append(btn("gantt-btn gantt-catmgr-del", "\u5220\u9664", () => {
         removeCustomCat(cat.id);
+        if (state.hidden.delete(cat.id)) writeHidden(state.hidden);
+        if (state.catMgrDraft?.items) delete state.catMgrDraft.items[cat.id];
         state.draw();
       }));
     }
@@ -1235,15 +1462,20 @@ function buildActions(state, { ensureWindowCovers, query }) {
       state.draw();
     },
     move: (from, to) => {
+      if (!from || !to || from === to) return;
       const range = spanOf(state);
       const visible = sortRows(
         viewportEventsOf(state.data?.events ?? [], range).filter(({ ev }) => !state.hidden.has(categoryOf(ev).id)),
         state,
       ).map((r) => evKey(r.ev));
       for (const key of visible) if (!state.order.includes(key)) state.order.push(key);
+      const oldFrom = state.order.indexOf(from);
+      const oldTo = state.order.indexOf(to);
+      const moveDown = oldFrom >= 0 && oldTo >= 0 && oldFrom < oldTo;
       const without = state.order.filter((k) => k !== from);
       const at = without.indexOf(to);
-      without.splice(at < 0 ? without.length : at, 0, from);
+      const insertAt = at < 0 ? without.length : (moveDown ? at + 1 : at);
+      without.splice(insertAt, 0, from);
       state.order = without;
       writeOrder(state.order);
       state.draw();
@@ -1254,7 +1486,8 @@ function buildActions(state, { ensureWindowCovers, query }) {
     },
     edit: (ev) => {
       if (isBuiltinEvent(ev)) { state.selected = ev; state.draw(); return; }
-      state.editing = ev; state.selected = null; state.showForm = true; state.notice = null; state.draw();
+      state.editing = ev; state.selected = null; state.showForm = true; state.notice = null;
+      state.formDraft = null; state.skipDraft = true; state.draw();
     },
     create: (payload) => query("create", payload, { cache: "none" }),
     update: (payload) => query("update", payload, { cache: "none" }),
@@ -1340,6 +1573,10 @@ function mount(host, context) {
 
   function draw() {
     if (!alive) return;
+    invalidateCats();
+    // 主动重置表单/弹窗的那次 draw 不做草稿捕获，否则会把旧输入又抓回来
+    if (state.skipDraft) state.skipDraft = false;
+    else captureDrafts(host, state);
     state.narrow = isNarrow();
     // 记录面板宽度：视口跨度、翻页步长都按它换算。
     const measuredW = (host && host.clientWidth) || state.viewportW || 900;
@@ -1369,20 +1606,41 @@ function mount(host, context) {
       state.draw();
     }));
     if (state.showCatMgr) root.append(renderCatManager(state));
-    // 窄屏：宿主高度由内容撑出，height:100% 会退化成 auto，详情会把面板顶出抽屉被裁。
-    // 这里按宿主父级的可用高度把面板钉死，详情只在剩余空间里滚动。
-    const fitNarrowHeight = () => {
-      if (!alive || !state.narrow) return;
-      const avail = host.parentElement ? host.parentElement.clientHeight : 0;
-      if (avail > 120) root.style.height = `${avail}px`;
-    };
-    if (state.narrow) fitNarrowHeight();
-    else root.style.height = "";
+    if (!state.narrow) root.style.height = "";
     host.replaceChildren(root);
-    // 首次 draw 时父级可能还没完成布局，挂载后再量一次
+
+    // 窄屏：宿主高度由内容撑出，height:100% 会退化成 auto，详情或长列表会把面板顶出抽屉被裁。
+    // 挂载后再量宿主父级可用高度：仅在抽屉模式（data-sheet）或内容溢出时锁定高度。
+    const fitNarrowHeight = () => {
+      if (!alive || !state.narrow || !root.isConnected) return;
+      root.style.height = "";
+      const avail = host.parentElement ? host.parentElement.clientHeight : 0;
+      if (avail <= 120) return;
+      const inSheet = !!(host.closest && host.closest(".sidebar-panels[data-sheet]"));
+      if (inSheet || root.scrollHeight > avail) root.style.height = `${avail}px`;
+    };
     if (state.narrow) {
+      fitNarrowHeight();
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(fitNarrowHeight);
       setTimeout(fitNarrowHeight, 120);
+    }
+
+    // 恢复焦点与选区：表单草稿 / 分类管理 / 键盘排序手柄
+    const focusName = state.showForm && state.formDraft?.focus;
+    if (focusName) {
+      const el = root.querySelector(".gantt-f-" + focusName);
+      if (el) { el.focus(); restoreSelection(el, state.formDraft.sel); }
+    } else if (state.showCatMgr && state.catMgrDraft?.focus) {
+      const f = state.catMgrDraft.focus;
+      const el = f.kind === "new"
+        ? root.querySelector(".gantt-cat-name")
+        : [...root.querySelectorAll(".gantt-catmgr-item")].find((r) => r._catId === f.id)?.querySelector(".gantt-input");
+      if (el) { el.focus(); restoreSelection(el, f.sel); }
+    } else if (state.focusSortKey) {
+      const sortKey = state.focusSortKey;
+      state.focusSortKey = null;
+      const handle = [...root.querySelectorAll(".gantt-dot.is-handle")].find((d) => d._evKey === sortKey);
+      if (handle) handle.focus();
     }
     ganttRoot._applyScroll?.();
     // 视口范围随宽度/缩放/焦点变化，缓存没覆盖就补拉；按 key 去重 + 去抖，避免连发多次请求。

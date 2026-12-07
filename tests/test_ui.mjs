@@ -530,3 +530,184 @@ test("viewport span adapts to panel width and step scales with it", async () => 
   // 跨度不超过后端上限 540 天
   assert.ok(wide.span <= 540, `span ${wide.span} exceeds 540`);
 });
+
+test("legend uses cat-c-* colors and deleting hidden custom category cleans hidden state", async () => {
+  const ui = await loadFreshUi();
+  const panelDef = ui.slots["sidebar.panels"];
+  const h = makeHarness(async (_m, payload) => ({
+    ready: true,
+    window_start: payload.start || "2026-10-01",
+    window_end: payload.end || "2027-04-01",
+    calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+    events: [{
+      id: "ev-exam",
+      calendar_id: "primary",
+      calendar_name: "主日历",
+      color: "sky",
+      summary: "期末考试",
+      all_day: true,
+      start: "2026-11-28",
+      end: "2026-11-29",
+      start_ts: Date.UTC(2026, 10, 28) / 1000,
+      end_ts: Date.UTC(2026, 10, 29) / 1000,
+    }],
+  }));
+
+  const cleanup = panelDef.mount(h.host, h.context);
+  await flushMicrotasks();
+
+  const examChip = h.host.querySelectorAll(".gantt-chip").find((c) => c.textContent.startsWith("考试"));
+  assert.ok(examChip.classList.contains("cat-c-rose"));
+  assert.ok(!examChip.classList.contains("cal-c-rose"));
+
+  // 打开分类管理新建自定义分类，并隐藏它后删除，确认不残留僵尸 chip 和 localStorage 记录
+  h.host.querySelector(".gantt-cat-add").click();
+  const mgr = h.host.querySelector(".gantt-catmgr");
+  mgr.querySelector(".gantt-cat-name").value = "论文";
+  mgr.querySelector(".gantt-catmgr-add").click();
+
+  const pickerRow = h.host.querySelector(".gantt-catmgr-item");
+  assert.ok(pickerRow);
+  // 切到图例隐藏"论文"需要它当前有计数或通过 hidden 模拟；直接隐藏自定义分类 id 再删除
+  const customChipBefore = h.host.querySelectorAll(".gantt-chip").find((c) => c.textContent.startsWith("论文"));
+  assert.equal(customChipBefore, undefined); // 计数 0 未隐藏时不占图例
+  globalThis.localStorage.setItem("akashic.gantt.hidden-cats.v1", JSON.stringify(["custom-论文"]));
+
+  // 重新挂载使 state.hidden 读取到 custom-论文（模拟已隐藏状态下打开管理弹窗删除）
+  cleanup();
+  const h2 = makeHarness(async (_m, payload) => ({
+    ready: true,
+    window_start: payload.start || "2026-10-01",
+    window_end: payload.end || "2027-04-01",
+    calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+    events: [],
+  }));
+  const cleanup2 = panelDef.mount(h2.host, h2.context);
+  await flushMicrotasks();
+  assert.ok(h2.host.querySelectorAll(".gantt-chip").some((c) => c.textContent.startsWith("论文")));
+
+  h2.host.querySelector(".gantt-cat-add").click();
+  const delBtn = h2.host.querySelector(".gantt-catmgr-del");
+  delBtn.click();
+  assert.equal(h2.host.querySelectorAll(".gantt-chip").some((c) => c.textContent.startsWith("论文")), false);
+  assert.deepEqual(JSON.parse(globalThis.localStorage.getItem("akashic.gantt.hidden-cats.v1")), []);
+  cleanup2();
+});
+
+test("form and category manager preserve drafts on redraw and guard against duplicate in-flight submit", async () => {
+  const ui = await loadFreshUi();
+  const panelDef = ui.slots["sidebar.panels"];
+  let createCalls = 0;
+  let resolveCreate = null;
+  const h = makeHarness(async (method, payload) => {
+    if (method === "create") {
+      createCalls++;
+      return new Promise((resolve) => { resolveCreate = resolve; });
+    }
+    return {
+      ready: true,
+      window_start: payload.start || "2026-10-01",
+      window_end: payload.end || "2027-04-01",
+      calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+      events: [{
+        id: "ev-1",
+        calendar_id: "primary",
+        calendar_name: "主日历",
+        color: "sky",
+        summary: "现有日程",
+        all_day: true,
+        start: "2026-11-28",
+        end: "2026-11-29",
+        start_ts: Date.UTC(2026, 10, 28) / 1000,
+        end_ts: Date.UTC(2026, 10, 29) / 1000,
+      }],
+    };
+  });
+
+  const cleanup = panelDef.mount(h.host, h.context);
+  await flushMicrotasks();
+
+  // 打开新建表单并填写草稿
+  h.host.querySelector(".gantt-new").click();
+  const form = h.host.querySelector(".gantt-form");
+  form.querySelector(".gantt-f-title").value = "未保存的草稿";
+  form.querySelector(".gantt-f-loc").value = "图书馆";
+
+  // 触发宿主重绘（invalidate / 点事件条）
+  h.setSize("compact");
+  h.setSize("expanded");
+  assert.equal(h.host.querySelector(".gantt-f-title").value, "未保存的草稿");
+  assert.equal(h.host.querySelector(".gantt-f-loc").value, "图书馆");
+
+  // 打开分类管理弹窗输入新分类名，重绘后仍保留
+  h.host.querySelector(".gantt-cat-add").click();
+  h.host.querySelector(".gantt-cat-name").value = "待保存分类";
+  h.setSize("compact");
+  assert.equal(h.host.querySelector(".gantt-cat-name").value, "待保存分类");
+
+  // 连续两次提交（模拟按钮 + 输入框 Enter 走 form submit）只应发出 1 次 create 请求
+  const liveForm = h.host.querySelector(".gantt-form");
+  liveForm.dispatchEvent({ type: "submit", preventDefault() {} });
+  liveForm.dispatchEvent({ type: "submit", preventDefault() {} });
+  assert.equal(createCalls, 1);
+
+  // 提交在途期间重绘，按钮仍保持禁用
+  h.setSize("expanded");
+  assert.equal(h.host.querySelector(".gantt-submit").disabled, true);
+
+  resolveCreate({ ok: true, id: "new-1", summary: "未保存的草稿" });
+  await flushMicrotasks();
+  assert.equal(h.host.querySelector(".gantt-form"), null);
+  cleanup();
+});
+
+test("keyboard open on bar/label and manual sort works downwards, via touch pointer, and via arrow keys", async () => {
+  const ui = await loadFreshUi();
+  const panelDef = ui.slots["sidebar.panels"];
+  const h = makeHarness(async (_m, payload) => ({
+    ready: true,
+    window_start: payload.start || "2026-10-01",
+    window_end: payload.end || "2027-04-01",
+    calendars: [{ id: "primary", name: "主日历", primary: true, color: "sky" }],
+    events: ["A", "B", "C"].map((name, idx) => ({
+      id: `ev-${name}`,
+      calendar_id: "primary",
+      calendar_name: "主日历",
+      color: "sky",
+      summary: name,
+      all_day: true,
+      start: `2026-11-${25 + idx}`,
+      end: `2026-11-${26 + idx}`,
+      start_ts: Date.UTC(2026, 10, 25 + idx) / 1000,
+      end_ts: Date.UTC(2026, 10, 26 + idx) / 1000,
+    })),
+  }));
+
+  const cleanup = panelDef.mount(h.host, h.context);
+  await flushMicrotasks();
+
+  const firstBar = h.host.querySelector(".gantt-bar");
+  assert.equal(firstBar.getAttribute("role"), "button");
+  assert.equal(firstBar.tabIndex, 0);
+  firstBar.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {} });
+  assert.ok(h.host.querySelector(".gantt-detail"));
+  h.host.querySelector(".gantt-detail-close").click();
+
+  // 切到手动排序：键盘 ArrowDown 把 A 往下移到 B 后面（过去 move 向下是空操作）
+  h.host.querySelector(".gantt-sort").click();
+  const handles = h.host.querySelectorAll(".gantt-dot");
+  handles[0].dispatchEvent({ type: "keydown", key: "ArrowDown", preventDefault() {} });
+  assert.deepEqual(h.host.querySelectorAll(".gantt-row-name").map((n) => n.textContent), ["B", "A", "C"]);
+
+  // 触屏 Pointer Events 拖拽手柄：把最上面的 B 拖到最下面的 C 上（移到末尾）
+  const rows = h.host.querySelectorAll(".gantt-row");
+  rows.forEach((r, i) => {
+    r.getBoundingClientRect = () => ({ top: i * 44, bottom: (i + 1) * 44 });
+  });
+  const topHandle = h.host.querySelectorAll(".gantt-dot")[0];
+  topHandle.dispatchEvent({ type: "pointerdown", pointerType: "touch", pointerId: 7, clientY: 10, preventDefault() {} });
+  topHandle.dispatchEvent({ type: "pointermove", pointerType: "touch", pointerId: 7, clientY: 100 });
+  topHandle.dispatchEvent({ type: "pointerup", pointerType: "touch", pointerId: 7, clientY: 100 });
+  assert.deepEqual(h.host.querySelectorAll(".gantt-row-name").map((n) => n.textContent), ["A", "C", "B"]);
+  cleanup();
+});

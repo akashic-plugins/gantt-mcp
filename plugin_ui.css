@@ -1,6 +1,14 @@
 /* gantt-mcp 侧栏甘特图：只用主题 token，亮暗主题自动跟随。 */
 
 .gantt-panel {
+  /* 字号只用这七档，别再随手写 em：刻度/说明 → 行名/条 → 控件 → 正文 → 详情主信息 → 标题 */
+  --g-fs-2xs: 0.7em;
+  --g-fs-xs: 0.78em;
+  --g-fs-sm: 0.86em;
+  --g-fs-md: 0.92em;
+  --g-fs-lg: 1em;
+  --g-fs-xl: 1.35em;
+  --g-fs-2xl: 1.55em;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -13,8 +21,14 @@
 .gantt-toolbar {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px 14px;
   flex-wrap: wrap;
+}
+/* 工具条按用途分组：导航 / 缩放 / 操作，组间一条细竖线 */
+.gantt-tb-group { display: inline-flex; align-items: center; gap: 5px; }
+.gantt-tb-group + .gantt-tb-group {
+  padding-left: 14px;
+  border-left: 1px solid var(--ak-rule-subtle);
 }
 
 .gantt-btn {
@@ -24,7 +38,7 @@
   border-radius: 6px;
   padding: 2px 8px;
   font: inherit;
-  font-size: 0.85em;
+  font-size: var(--g-fs-sm);
   cursor: pointer;
 }
 .gantt-btn:hover { border-color: var(--ak-rule-focus); }
@@ -34,7 +48,7 @@
 .gantt-count {
   margin-left: auto;
   color: var(--ak-ink-muted);
-  font-size: 0.78em;
+  font-size: var(--g-fs-xs);
   font-variant-numeric: tabular-nums;
 }
 .gantt-count.is-loading { color: var(--ak-rule-focus); }
@@ -52,7 +66,7 @@
   color: var(--ak-ink-secondary);
   padding: 2px 9px;
   font: inherit;
-  font-size: 0.82em;
+  font-size: var(--g-fs-sm);
   cursor: pointer;
 }
 .gantt-seg-btn:last-child { border-right: none; }
@@ -71,21 +85,47 @@
   border-radius: 6px;
   padding: 1px 6px;
   font: inherit;
-  font-size: 0.78em;
+  font-size: var(--g-fs-xs);
   font-variant-numeric: tabular-nums;
   max-width: 124px;
 }
 .gantt-date-jump:focus { outline: none; border-color: var(--ak-rule-focus); }
 
 .gantt-sort { border-color: var(--ak-rule-subtle); }
-.gantt-dot.is-handle { cursor: grab; flex: 0 0 10px; width: 10px; height: 10px; border-radius: 3px; }
+.gantt-row-label.is-manual { cursor: grab; }
+.gantt-row-label.is-manual:active { cursor: grabbing; }
+.gantt-dot.is-handle {
+  position: relative;
+  cursor: grab;
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  touch-action: none;
+}
+/* 扩大触控命中热区到 28×36，不影响视觉圆点大小 */
+.gantt-dot.is-handle::after {
+  content: "";
+  position: absolute;
+  inset: -12px -8px;
+}
 .gantt-dot.is-handle:active { cursor: grabbing; }
 .gantt-dot.is-dragging { opacity: 0.35; }
 .gantt-row-name.is-clickable { cursor: pointer; }
 .gantt-row-label.is-drop-target { box-shadow: inset 0 2px 0 var(--ak-rule-focus); }
+.gantt-row-label.is-drop-after { box-shadow: inset 0 -2px 0 var(--ak-rule-focus); }
+.gantt-bar:focus-visible,
+.gantt-row-name:focus-visible,
+.gantt-dot.is-handle:focus-visible,
+.gantt-btn:focus-visible,
+.gantt-chip:focus-visible {
+  outline: 2px solid var(--ak-rule-focus);
+  outline-offset: 1px;
+}
 
 .gantt-legend {
   display: flex;
+  align-items: center;
   gap: 4px;
   flex-wrap: wrap;
 }
@@ -96,7 +136,7 @@
   border-radius: 999px;
   padding: 1px 8px;
   font: inherit;
-  font-size: 0.72em;
+  font-size: var(--g-fs-xs);
   cursor: pointer;
 }
 .gantt-chip.is-off { opacity: 0.35; text-decoration: line-through; }
@@ -118,8 +158,7 @@
   height: 12px;
   margin: 4px 1px 0;
   background: var(--ak-paper-quiet);
-  border: 1px solid var(--ak-rule-subtle);
-  border-radius: 6px;
+  border-radius: 4px;
   display: none;
 }
 .gantt-hthumb {
@@ -154,7 +193,7 @@
   z-index: 4;
   flex: 0 0 auto;
   padding: 2px 6px 2px 4px;
-  font-size: 0.72em;
+  font-size: var(--g-fs-xs);
   color: var(--ak-ink-secondary);
   background: var(--ak-paper-sheet);
   overflow: hidden;
@@ -175,7 +214,7 @@
 }
 .gantt-tick {
   flex: 0 0 auto;
-  font-size: 0.62em;
+  font-size: var(--g-fs-2xs);
   color: var(--ak-ink-muted);
   border-left: 1px solid var(--ak-rule-subtle);
   padding-left: 3px;
@@ -194,7 +233,7 @@
   height: 20px;
   border-radius: 4px;
   padding: 0 6px;
-  font-size: 0.72em;
+  font-size: var(--g-fs-xs);
   line-height: 20px;
   color: var(--ak-ink-primary);
   white-space: nowrap;
@@ -214,9 +253,9 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 1px;
+  width: 2px;
   background: var(--ak-rule-focus);
-  opacity: 0.7;
+  opacity: 0.9;
   pointer-events: none;
   z-index: 3;
 }
@@ -225,12 +264,12 @@
   padding: 16px 8px;
   text-align: center;
   color: var(--ak-ink-muted);
-  font-size: 0.85em;
+  font-size: var(--g-fs-sm);
 }
 
 .gantt-notice {
   padding: 4px 8px;
-  font-size: 0.78em;
+  font-size: var(--g-fs-xs);
   color: var(--ak-ink-secondary);
   background: var(--ak-paper-quiet);
   border-radius: 6px;
@@ -248,7 +287,7 @@
   background: var(--ak-paper-raised);
 }
 .gantt-form-row { display: flex; align-items: center; gap: 6px; }
-.gantt-fl { flex: 0 0 42px; font-size: 0.72em; color: var(--ak-ink-secondary); }
+.gantt-fl { flex: 0 0 42px; font-size: var(--g-fs-xs); color: var(--ak-ink-secondary); }
 .gantt-input {
   flex: 1 1 auto;
   min-width: 0;
@@ -258,7 +297,7 @@
   border-radius: 5px;
   padding: 3px 6px;
   font: inherit;
-  font-size: 0.8em;
+  font-size: var(--g-fs-sm);
 }
 .gantt-form-row input[type="checkbox"] { flex: 0 0 auto; }
 /* 多行输入（内容/备注）：标签顶部对齐，输入框可纵向拉伸 */
@@ -296,10 +335,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  /* 独立面板容器：圆角 + 低对比度边框，内容不溢出圆角 */
-  padding: 6px 10px 10px;
-  border: 1px solid var(--ak-rule-subtle);
-  border-radius: 12px;
+  /* 不再套一层卡片：宿主抽屉本身已经是容器，右侧详情是唯一带边框的卡片，层级少一层 */
+  padding: 2px 0 0;
   background: transparent;
   overflow: hidden;
 }
@@ -328,12 +365,12 @@
   padding: 14px 16px 0;
 }
 .gantt-detail-kicker {
-  font-size: 0.76em;
+  font-size: var(--g-fs-xs);
   letter-spacing: 0.05em;
   color: var(--ak-ink-muted);
 }
 .gantt-detail-badge {
-  font-size: 0.72em;
+  font-size: var(--g-fs-xs);
   padding: 2px 8px;
   border-radius: 999px;
   background: color-mix(in srgb, #34d399 22%, transparent);
@@ -360,7 +397,7 @@
 /* 一级：标题 */
 .gantt-detail-title {
   margin: 10px 16px 0;
-  font-size: 1.55em;
+  font-size: var(--g-fs-2xl);
   font-weight: 600;
   line-height: 1.3;
   color: var(--ak-ink-primary);
@@ -399,7 +436,7 @@
   color: var(--ak-ink-primary);
 }
 .gantt-detail-secondary {
-  font-size: 0.85em;
+  font-size: var(--g-fs-sm);
   line-height: 1.3;
   color: var(--ak-ink-muted);
   overflow: hidden;
@@ -408,7 +445,7 @@
 }
 .gantt-detail-desc {
   margin: 0;
-  font-size: 0.9em;
+  font-size: var(--g-fs-md);
   line-height: 1.5;
   color: var(--ak-ink-secondary);
   white-space: pre-wrap;
@@ -437,7 +474,7 @@
   background: var(--ak-paper-sheet);
   color: var(--ak-ink-secondary);
   font: inherit;
-  font-size: 0.85em;
+  font-size: var(--g-fs-sm);
   text-decoration: none;
   cursor: pointer;
 }
@@ -502,18 +539,18 @@
   overflow: hidden;
 }
 .gantt-panel.is-narrow .gantt-detail-body { overflow-y: auto; }
-.gantt-panel.is-narrow .gantt-detail-title { font-size: 1.35em; }
+.gantt-panel.is-narrow .gantt-detail-title { font-size: var(--g-fs-xl); }
 
-/* 圆点=日历归属(cal-c-*)，条底色=事件分类(cat-c-*)，两套独立 */
-.cat-c-sky      { background: color-mix(in srgb, #38bdf8 26%, transparent); }
-.cat-c-sage     { background: color-mix(in srgb, #34d399 26%, transparent); }
-.cat-c-lavender { background: color-mix(in srgb, #a78bfa 26%, transparent); }
-.cat-c-sand     { background: color-mix(in srgb, #fbbf24 28%, transparent); }
-.cat-c-rose     { background: color-mix(in srgb, #fb7185 26%, transparent); }
-.cat-c-slate    { background: color-mix(in srgb, #94a3b8 28%, transparent); }
-.cat-c-teal     { background: color-mix(in srgb, #2dd4bf 26%, transparent); }
-.cat-c-orange   { background: color-mix(in srgb, #fb923c 26%, transparent); }
-.gantt-legend-key { font-size: 0.68em; color: var(--ak-ink-muted); }
+/* 圆点=日历归属(cal-c-*)，条底色=事件分类(cat-c-*)，两套独立且限定在 .gantt-panel 内不污染全局 */
+.gantt-panel .cat-c-sky      { background: color-mix(in srgb, #38bdf8 26%, transparent); }
+.gantt-panel .cat-c-sage     { background: color-mix(in srgb, #34d399 26%, transparent); }
+.gantt-panel .cat-c-lavender { background: color-mix(in srgb, #a78bfa 26%, transparent); }
+.gantt-panel .cat-c-sand     { background: color-mix(in srgb, #fbbf24 28%, transparent); }
+.gantt-panel .cat-c-rose     { background: color-mix(in srgb, #fb7185 26%, transparent); }
+.gantt-panel .cat-c-slate    { background: color-mix(in srgb, #94a3b8 28%, transparent); }
+.gantt-panel .cat-c-teal     { background: color-mix(in srgb, #2dd4bf 26%, transparent); }
+.gantt-panel .cat-c-orange   { background: color-mix(in srgb, #fb923c 26%, transparent); }
+.gantt-legend-key { font-size: var(--g-fs-2xs); color: var(--ak-ink-muted); margin-left: auto; }
 
 .gantt-panel.is-narrow { padding: 6px 2px; gap: 6px; font-size: 0.95em; }
 /* 抽屉是宿主给的 bottom sheet；面板填满它，时间轴吃掉剩余高度，不再写死 360px 造成半屏/裁切 */
@@ -529,25 +566,26 @@
 .gantt-panel.is-narrow .gantt-row { min-height: 48px; }
 .gantt-panel.is-narrow .gantt-lane { min-height: 48px; }
 .gantt-panel.is-narrow .gantt-bar { top: 14px; }  /* 48px 行高里居中 */
-.gantt-panel.is-narrow .gantt-legend-key { font-size: 0.9em; }
+.gantt-panel.is-narrow .gantt-legend-key { font-size: var(--g-fs-sm); }
 .gantt-panel.is-narrow .gantt-input,
 .gantt-panel.is-narrow .gantt-date-jump { font-size: 16px; padding: 5px 8px; max-width: none; }
 .gantt-panel.is-narrow .gantt-form input[type="checkbox"] { width: 18px; height: 18px; }
 
-/* 透亮色板：半透明底色 + 主题文字，亮暗主题都清晰 */
-.cal-c-sky      { background: color-mix(in srgb, #38bdf8 24%, transparent); }
-.cal-c-sage     { background: color-mix(in srgb, #34d399 24%, transparent); }
-.cal-c-lavender { background: color-mix(in srgb, #a78bfa 24%, transparent); }
-.cal-c-sand     { background: color-mix(in srgb, #fbbf24 26%, transparent); }
-.cal-c-rose     { background: color-mix(in srgb, #fb7185 24%, transparent); }
-.cal-c-slate    { background: color-mix(in srgb, #94a3b8 26%, transparent); }
-.cal-c-teal     { background: color-mix(in srgb, #2dd4bf 24%, transparent); }
-.cal-c-orange   { background: color-mix(in srgb, #fb923c 26%, transparent); }
+/* 圆点是 7px 的小面积元素：半透明色在暗色主题里几乎看不见，这里用实色且限定在 .gantt-dot 上，
+   不定义裸 .cal-c-* 以免在 Light DOM 下覆盖 calendar 插件的日历背景色。 */
+.gantt-dot.cal-c-sky      { background: #38bdf8; }
+.gantt-dot.cal-c-sage     { background: #34d399; }
+.gantt-dot.cal-c-lavender { background: #a78bfa; }
+.gantt-dot.cal-c-sand     { background: #fbbf24; }
+.gantt-dot.cal-c-rose     { background: #fb7185; }
+.gantt-dot.cal-c-slate    { background: #94a3b8; }
+.gantt-dot.cal-c-teal     { background: #2dd4bf; }
+.gantt-dot.cal-c-orange   { background: #fb923c; }
 
 /* 分类管理：图例末尾的 ＋ 与弹窗 */
 .gantt-chip.gantt-cat-add { font-weight: 700; min-width: 22px; color: var(--ak-ink-secondary); }
 .gantt-catmgr { gap: 8px; max-height: 320px; overflow-y: auto; }
-.gantt-catmgr-label { font-size: 0.85em; color: var(--ak-ink-muted); margin-top: 2px; }
+.gantt-catmgr-label { font-size: var(--g-fs-sm); color: var(--ak-ink-muted); margin-top: 2px; }
 .gantt-catmgr-new, .gantt-catmgr-item {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
 }
@@ -564,8 +602,8 @@
   outline: 1px solid var(--ak-rule-subtle);
 }
 .gantt-color-dot.is-on { border-color: var(--ak-rule-focus); transform: scale(1.15); }
-.gantt-catmgr-add, .gantt-catmgr-save { padding: 2px 8px; font-size: 0.9em; }
-.gantt-catmgr-del { padding: 2px 6px; font-size: 0.85em; color: var(--ak-ink-muted); }
+.gantt-catmgr-add, .gantt-catmgr-save { padding: 2px 8px; font-size: var(--g-fs-sm); }
+.gantt-catmgr-del { padding: 2px 6px; font-size: var(--g-fs-sm); color: var(--ak-ink-muted); }
 
 /* 色块用实色，覆盖 cat-c-* 的浅透明背景 */
 .gantt-color-dot.cat-c-sky      { background: #38bdf8; }
@@ -578,37 +616,37 @@
 .gantt-color-dot.cat-c-orange   { background: #fb923c; }
 
 /* 模态窗口固定视觉高度（约 70vh），任务数量只影响内部滚动范围、不改变窗口高度。
-   只作用于「含甘特图面板 + 非窄屏」的抽屉，其它面板与窄屏不受影响。 */
-.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) {
-  bottom: auto !important;
-  height: 70vh !important;
-  min-height: 560px;
+   宿主为 Light DOM，:has() 可直接命中外框；限定 :not([data-sheet]) 避免影响手机/平板底部抽屉。 */
+.sidebar-panels[data-size="expanded"]:not([data-sheet]):has(.gantt-panel:not(.is-narrow)) {
+  bottom: auto;
+  height: 70vh;
+  min-height: min(560px, calc(100dvh - 64px));
   max-height: 88vh;
 }
 /* 抽屉里把高度逐层传下去：body → panel → root → scroll（scroll 吃掉剩余空间） */
-.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .sidebar-panels__body {
+.sidebar-panels[data-size="expanded"]:not([data-sheet]):has(.gantt-panel:not(.is-narrow)) .sidebar-panels__body {
   min-height: 0;
 }
-.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-panel {
+.sidebar-panels[data-size="expanded"]:not([data-sheet]):has(.gantt-panel:not(.is-narrow)) .gantt-panel {
   height: 100%;
   min-height: 0;
 }
-.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-root {
+.sidebar-panels[data-size="expanded"]:not([data-sheet]):has(.gantt-panel:not(.is-narrow)) .gantt-root {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: row;   /* 左右分栏：甘特图 + 详情 */
 }
 /* 左侧栏撑满剩余高度；栏内除时间轴外保持自然高度、不参与伸缩 */
-.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-main {
+.sidebar-panels[data-size="expanded"]:not([data-sheet]):has(.gantt-panel:not(.is-narrow)) .gantt-main {
   flex: 1 1 auto;
   min-height: 0;
 }
-.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-main > *:not(.gantt-scroll) {
+.sidebar-panels[data-size="expanded"]:not([data-sheet]):has(.gantt-panel:not(.is-narrow)) .gantt-main > *:not(.gantt-scroll) {
   flex: 0 0 auto;
 }
 /* 至少容纳 8~10 行（行高 44 + 边框）：8*45=360，加刻度头 32 约 392 */
-.sidebar-panels[data-size="expanded"]:has(.gantt-panel:not(.is-narrow)) .gantt-scroll {
+.sidebar-panels[data-size="expanded"]:not([data-sheet]):has(.gantt-panel:not(.is-narrow)) .gantt-scroll {
   flex: 1 1 auto;
   min-height: 400px;
   max-height: none;
