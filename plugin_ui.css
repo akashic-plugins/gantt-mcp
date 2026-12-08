@@ -1,6 +1,7 @@
 /* gantt-mcp 侧栏甘特图：只用主题 token，亮暗主题自动跟随。 */
 
 .gantt-panel {
+  position: relative;
   /* 字号只用这七档，别再随手写 em：刻度/说明 → 行名/条 → 控件 → 正文 → 详情主信息 → 标题 */
   --g-fs-2xs: 0.7em;
   --g-fs-xs: 0.78em;

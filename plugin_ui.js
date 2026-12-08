@@ -1106,10 +1106,24 @@ function buildDotSelect(options, current, onChange) {
     });
     list.append(item);
   }
-  // 列表挂到 body 上用 fixed 定位，避免被侧栏的 overflow 裁掉
-  if (typeof document !== "undefined" && document.body) {
+  // 列表挂进 .gantt-panel 内部、absolute 定位：body 上 fixed 会被宿主抽屉层盖住，
+  // 点选项的 pointer 事件会落到下面的输入框上。
+  if (typeof document !== "undefined") {
     document.querySelectorAll(".gantt-select-list").forEach((n) => n.remove());
   }
+  const panel = trigger.closest ? trigger.closest(".gantt-panel") : null;
+  const placeList = () => {
+    const r = trigger.getBoundingClientRect();
+    if (panel) {
+      const pr = panel.getBoundingClientRect();
+      list.style.left = `${Math.round(r.left - pr.left)}px`;
+      list.style.top = `${Math.round(r.bottom - pr.top + 4)}px`;
+    } else {
+      list.style.left = `${Math.round(r.left)}px`;
+      list.style.top = `${Math.round(r.bottom + 4)}px`;
+    }
+    list.style.width = `${Math.round(Math.max(160, r.width))}px`;
+  };
   trigger.addEventListener("click", (e) => {
     e.stopPropagation();
     const opening = list.style.display === "none";
@@ -1117,10 +1131,7 @@ function buildDotSelect(options, current, onChange) {
       document.querySelectorAll(".gantt-select-list").forEach((n) => { n.style.display = "none"; });
     }
     if (!opening) return;
-    const r = trigger.getBoundingClientRect();
-    list.style.left = `${Math.round(r.left)}px`;
-    list.style.top = `${Math.round(r.bottom + 4)}px`;
-    list.style.width = `${Math.round(Math.max(160, r.width))}px`;
+    placeList();
     list.style.display = "block";
   });
   const onDoc = (e) => {
@@ -1129,7 +1140,7 @@ function buildDotSelect(options, current, onChange) {
   };
   document.addEventListener("pointerdown", onDoc, true);
   wrap.append(hidden, trigger);
-  const listHost = (typeof document !== "undefined" && document.body) ? document.body : wrap;
+  const listHost = panel || wrap;
   listHost.append(list);
   paint();
   return { el: wrap, hidden, refresh: paint };

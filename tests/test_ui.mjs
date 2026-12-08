@@ -84,6 +84,14 @@ class FakeElement {
   dispatchEvent(ev) {
     for (const fn of this.listeners.get(ev.type) ?? []) fn(ev);
   }
+  closest(sel) {
+    const want = sel.startsWith(".") ? sel.slice(1) : null;
+    for (let n = this; n; n = n.parentNode) {
+      const cls = String(n.className || "");
+      if (want && cls.split(/\s+/).includes(want)) return n;
+    }
+    return null;
+  }
   contains(node) {
     for (let n = node; n; n = n.parentNode) if (n === this) return true;
     return false;
@@ -117,6 +125,8 @@ function installFakeDom() {
     activeElement: null,
     addEventListener() {},
     removeEventListener() {},
+    querySelectorAll: () => [],
+    querySelector: () => null,
   };
   globalThis.window = {
     innerWidth: 1200,
