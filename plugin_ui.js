@@ -284,15 +284,22 @@ function bindOpen(el, ev, state, ariaLabel) {
     if (timer) { clearTimeout(timer); timer = null; }
     state.actions.select(ev);
   });
+  // 不用原生 dblclick：单击会延迟打开详情，慢一点的双击（间隔 >180ms）会先触发详情、
+  // 整个面板重绘，第二次点击落在新节点上，dblclick 就丢了。改成自己按间隔判定。
+  const DBL_MS = 320;
+  let lastClick = 0;
   el.addEventListener("click", () => {
+    const now = Date.now();
+    if (now - lastClick < DBL_MS) {
+      lastClick = 0;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (isBuiltinEvent(ev)) state.actions.select(ev);
+      else state.actions.edit(ev);
+      return;
+    }
+    lastClick = now;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => { timer = null; state.actions.select(ev); }, 180);
-  });
-  el.addEventListener("dblclick", (e) => {
-    if (timer) { clearTimeout(timer); timer = null; }
-    e.preventDefault();
-    if (isBuiltinEvent(ev)) state.actions.select(ev);
-    else state.actions.edit(ev);
+    timer = setTimeout(() => { timer = null; state.actions.select(ev); }, DBL_MS);
   });
 }
 

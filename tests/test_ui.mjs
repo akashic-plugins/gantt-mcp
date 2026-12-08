@@ -295,7 +295,7 @@ test("jumping to 2030 fetches only 2030 window, keeps scroll in 2030 when select
   const bar = h.host.querySelector(".gantt-bar");
   const scrollBefore = h.host.querySelector(".gantt-scroll").scrollLeft;
   bar.click();
-  await new Promise((r) => setTimeout(r, 220));
+  await new Promise((r) => setTimeout(r, 380));
   assert.ok(h.host.querySelector(".gantt-detail"));
   assert.equal(h.host.querySelector(".gantt-date-jump").value, "2030-05-15");
   // 锚点换算会引入亚像素误差，允许 1px 内偏移
@@ -385,7 +385,7 @@ test("cross-year spanning event is clamped to viewport and timed multi-day event
   // 内置节假日弹窗不允许编辑/删除
   const holBar = bars.find((b) => b.title.includes("元旦·2027"));
   holBar.click();
-  await new Promise((r) => setTimeout(r, 220));
+  await new Promise((r) => setTimeout(r, 380));
   assert.ok(h.host.querySelector(".gantt-detail"));
   // 只读（@builtin）事件不应出现编辑/删除按钮
   assert.equal(h.host.querySelector(".gantt-detail-action.gantt-detail-danger"), null);
@@ -447,7 +447,7 @@ test("editing event to move it to 2030 refreshes and jumps viewport to 2030", as
 
   // 打开详情 → 点击编辑 → 改到 2030-09-10 → 保存
   h.host.querySelector(".gantt-bar").click();
-  await new Promise((r) => setTimeout(r, 220));
+  await new Promise((r) => setTimeout(r, 380));
   h.host.querySelectorAll(".gantt-detail-action").find((b) => b.tagName === "BUTTON").click();
 
   const form = h.host.querySelector(".gantt-form");
