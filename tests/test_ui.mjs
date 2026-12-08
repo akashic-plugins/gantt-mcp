@@ -84,6 +84,10 @@ class FakeElement {
   dispatchEvent(ev) {
     for (const fn of this.listeners.get(ev.type) ?? []) fn(ev);
   }
+  contains(node) {
+    for (let n = node; n; n = n.parentNode) if (n === this) return true;
+    return false;
+  }
   click() { this.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} }); }
   focus() {}
   setPointerCapture() {}

@@ -926,3 +926,155 @@
   border-radius: 9px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
 }
+
+/* ═══ 右侧栏表单（新建 / 编辑日程）═══
+   复用 .gantt-detail 的宽度、边框、背景与圆角，内部改成紧凑单栏排版。 */
+.gantt-sideform .gantt-sideform-form {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.gantt-sideform .gantt-sideform-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 14px;
+}
+.gantt-sf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.gantt-sf-label {
+  font-size: var(--g-fs-xs, 11px);
+  color: var(--ak-ink-muted);
+}
+.gantt-sf-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.gantt-sf-inline input[type="date"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.gantt-sf-inline input[type="time"] {
+  flex: 0 0 94px;
+  min-width: 0;
+}
+/* 日期/时钟图标贴输入框右内侧，不单独外挂 */
+.gantt-sf-inline input[type="date"]::-webkit-calendar-picker-indicator,
+.gantt-sf-inline input[type="time"]::-webkit-calendar-picker-indicator {
+  margin-left: 2px;
+  opacity: 0.55;
+  cursor: pointer;
+}
+.gantt-sf-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--g-fs-sm, 12px);
+  color: var(--ak-ink-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.gantt-sf-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+.gantt-sideform .gantt-textarea {
+  min-height: 46px;
+  max-height: 150px;
+  resize: vertical;
+  overflow-y: auto;
+  font-family: inherit;
+  line-height: 1.45;
+}
+.gantt-sideform-actions {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--ak-rule-subtle);
+}
+.gantt-sideform-actions .gantt-btn { padding: 5px 14px; }
+.gantt-sf-cancel {
+  border: none;
+  background: transparent;
+  color: var(--ak-ink-muted);
+  cursor: pointer;
+}
+.gantt-sf-cancel:hover { color: var(--ak-ink-primary); }
+.gantt-submit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 带色点的下拉：列表挂到 body 上用 fixed，避免被侧栏 overflow 裁切 */
+.gantt-select { position: relative; min-width: 0; }
+.gantt-select-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--ak-rule-default);
+  border-radius: 6px;
+  background: transparent;
+  font-size: var(--g-fs-sm, 12px);
+  color: var(--ak-ink-primary);
+  cursor: pointer;
+  text-align: left;
+}
+.gantt-select-trigger:hover { border-color: var(--ak-rule-focus); }
+.gantt-select-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gantt-select-caret { flex: 0 0 auto; color: var(--ak-ink-muted); font-size: 10px; }
+.gantt-select.is-disabled { opacity: 0.5; pointer-events: none; }
+.gantt-select-list {
+  position: fixed;
+  z-index: 70;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--ak-paper-quiet, #f1efe7);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 8px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.12);
+}
+.gantt-select-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  font-size: var(--g-fs-sm, 12px);
+  color: var(--ak-ink-primary);
+  cursor: pointer;
+  text-align: left;
+}
+.gantt-select-opt:hover { background: color-mix(in srgb, #000 5%, transparent); }
+.gantt-select-opt.is-on { background: color-mix(in srgb, #000 7%, transparent); }
+.gantt-dot-mini {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}

@@ -474,8 +474,14 @@ function buildToolbar(state, range, rows) {
   ]);
   const actionGroup = h("div", "gantt-tb-group", null, [
     btn("gantt-btn gantt-new", "＋ 新建", () => {
-      state.editing = null; state.showForm = !state.showForm;
-      state.formDraft = null; state.skipDraft = true; state.draw();
+      if (state.showForm) { closeSideForm(state); return; }
+      if (!state.narrow) pinScrollLeft(state);
+      state.selected = null;
+      state.editing = null;
+      state.showForm = true;
+      state.formDraft = null;
+      state.skipDraft = true;
+      state.draw();
     }),
     btn("gantt-btn gantt-sort", state.sortMode === "manual" ? "排序·手动" : "排序·时间", () => {
       state.sortMode = state.sortMode === "manual" ? "time" : "manual";
@@ -881,7 +887,6 @@ function renderGantt(state, expanded) {
   const main = h("div", "gantt-main");
   const { bar, dateInput } = buildToolbar(state, range, rows);
   main.append(bar);
-  if (state.showForm) main.append(renderForm(state, state.editing, range));
   if (state.notice) main.append(buildNotice(state));
   main.append(buildLegend(state, inView));
   const scroll = buildTimeline(state, rows, range, trackW, labelW);
@@ -1057,69 +1062,195 @@ function captureDrafts(host, state) {
   }
 }
 
-function renderForm(state, editEv, range) {
+function closeSideForm(state) {
+  if (!state.narrow) pinScrollLeft(state);
+  state.showForm = false;
+  state.editing = null;
+  state.formDraft = null;
+  state.notice = null;
+  state.skipDraft = true;
+  state.draw();
+}
+
+// 带色点的下拉：原生 select 没法给 option 上色，这里自己画一个。
+function buildDotSelect(options, current, onChange) {
+  const wrap = h("div", "gantt-select");
+  const hidden = document.createElement("input");
+  hidden.type = "hidden";
+  hidden.value = current;
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "gantt-select-trigger";
+  const list = h("div", "gantt-select-list");
+  list.style.display = "none";
+
+  const find = (id) => options.find((o) => o.id === id) || options[0];
+  const paint = () => {
+    const cur = find(hidden.value);
+    trigger.replaceChildren(
+      h("span", "gantt-dot-mini cat-c-" + cur.color),
+      h("span", "gantt-select-text", cur.label),
+      h("span", "gantt-select-caret", "\u25be"),
+    );
+  };
+  for (const o of options) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "gantt-select-opt" + (o.id === current ? " is-on" : "");
+    item.append(h("span", "gantt-dot-mini cat-c-" + o.color), h("span", "", o.label));
+    item.addEventListener("click", () => {
+      hidden.value = o.id;
+      paint();
+      list.style.display = "none";
+      if (onChange) onChange(o.id);
+    });
+    list.append(item);
+  }
+  // 列表挂到 body 上用 fixed 定位，避免被侧栏的 overflow 裁掉
+  if (typeof document !== "undefined" && document.body) {
+    document.querySelectorAll(".gantt-select-list").forEach((n) => n.remove());
+  }
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = list.style.display === "none";
+    if (typeof document !== "undefined") {
+      document.querySelectorAll(".gantt-select-list").forEach((n) => { n.style.display = "none"; });
+    }
+    if (!opening) return;
+    const r = trigger.getBoundingClientRect();
+    list.style.left = `${Math.round(r.left)}px`;
+    list.style.top = `${Math.round(r.bottom + 4)}px`;
+    list.style.width = `${Math.round(Math.max(160, r.width))}px`;
+    list.style.display = "block";
+  });
+  const onDoc = (e) => {
+    if (wrap.contains(e.target) || list.contains(e.target)) return;
+    list.style.display = "none";
+  };
+  document.addEventListener("pointerdown", onDoc, true);
+  wrap.append(hidden, trigger);
+  const listHost = (typeof document !== "undefined" && document.body) ? document.body : wrap;
+  listHost.append(list);
+  paint();
+  return { el: wrap, hidden, refresh: paint };
+}
+
+// 右侧「新建 / 编辑日程」表单：与事件详情共用同一套侧栏容器。
+function renderSideForm(state, editEv) {
+  const range = spanOf(state);
   const editing = !!editEv;
-  const form = h("form", "gantt-form");
+  const drawer = h("aside", "gantt-detail gantt-sideform");
+  const form = h("form", "gantt-form gantt-sideform-form");
+
+  const head = h("div", "gantt-detail-head");
+  head.append(h("span", "gantt-detail-kicker", editing ? "编辑日程" : "新建日程"));
+  head.append(btn("gantt-detail-close", "\u00d7", () => closeSideForm(state),
+    { "aria-label": "关闭", title: "关闭" }));
+  drawer.append(head);
+
+  const body = h("div", "gantt-detail-body gantt-sideform-body");
+
   const title = document.createElement("input");
-  title.type = "text"; title.className = "gantt-input"; title.classList.add("gantt-f-title"); title.placeholder = "日程标题";
-  title.required = true; title.maxLength = 200;
+  title.type = "text"; title.className = "gantt-input gantt-f-title";
+  title.placeholder = "日程标题"; title.required = true; title.maxLength = 200;
   if (editing) title.value = String(editEv.summary || "");
 
-  const calSel = document.createElement("select");
-  calSel.className = "gantt-input"; calSel.classList.add("gantt-f-cal");
+  // 日历：带色点的自定义下拉
+  const calOpts = [];
   for (const c of state.data?.calendars ?? []) {
     if (String(c.id).endsWith("@builtin")) continue;
-    const o = document.createElement("option");
-    o.value = c.id; o.textContent = c.name;
-    if (editing ? c.id === editEv.calendar_id : c.primary) o.selected = true;
-    calSel.append(o);
+    calOpts.push({ id: c.id, label: c.name, color: c.color || "slate" });
   }
-  if (editing) calSel.disabled = true;
+  if (!calOpts.length) calOpts.push({ id: "primary", label: "主日历", color: "slate" });
+  const curCal = editing
+    ? (calOpts.find((c) => c.id === editEv.calendar_id) || calOpts[0]).id
+    : (calOpts.find((c) => c.id === state.data?.calendars?.find((x) => x.primary)?.id) || calOpts[0]).id;
+  const calPicker = buildDotSelect(calOpts, curCal, null);
+  const calSel = calPicker.hidden;
+  calSel.className = "gantt-f-cal";
+  if (editing) calPicker.el.classList.add("is-disabled");
 
   const { initStart, initEnd, initTS, initTE } = formInitialValues(state, editEv, range);
   const startDate = document.createElement("input");
-  startDate.type = "date"; startDate.className = "gantt-input"; startDate.classList.add("gantt-f-start"); startDate.value = initStart;
-  const allDay = document.createElement("input");
-  allDay.type = "checkbox"; allDay.classList.add("gantt-f-allDay");
-  if (editing) allDay.checked = !!editEv.all_day;
-  const timeStart = document.createElement("input");
-  timeStart.type = "time"; timeStart.className = "gantt-input"; timeStart.classList.add("gantt-f-ts"); timeStart.value = initTS;
-  const timeEnd = document.createElement("input");
-  timeEnd.type = "time"; timeEnd.className = "gantt-input"; timeEnd.classList.add("gantt-f-te"); timeEnd.value = initTE;
+  startDate.type = "date"; startDate.className = "gantt-input gantt-f-start"; startDate.value = initStart;
   const endDate = document.createElement("input");
-  endDate.type = "date"; endDate.className = "gantt-input"; endDate.classList.add("gantt-f-end"); endDate.value = initEnd;
+  endDate.type = "date"; endDate.className = "gantt-input gantt-f-end"; endDate.value = initEnd;
+  const timeStart = document.createElement("input");
+  timeStart.type = "time"; timeStart.className = "gantt-input gantt-f-ts"; timeStart.value = initTS;
+  const timeEnd = document.createElement("input");
+  timeEnd.type = "time"; timeEnd.className = "gantt-input gantt-f-te"; timeEnd.value = initTE;
+  const allDay = document.createElement("input");
+  allDay.type = "checkbox"; allDay.className = "gantt-f-allDay";
+  if (editing) allDay.checked = !!editEv.all_day;
 
   const locInput = document.createElement("input");
-  locInput.type = "text"; locInput.className = "gantt-input"; locInput.classList.add("gantt-f-loc"); locInput.placeholder = "地点（可选）";
-  locInput.maxLength = 200;
+  locInput.type = "text"; locInput.className = "gantt-input gantt-f-loc";
+  locInput.placeholder = "地点（可选）"; locInput.maxLength = 200;
   if (editing && editEv.location) locInput.value = String(editEv.location);
 
   const descInput = document.createElement("textarea");
-  descInput.className = "gantt-input gantt-textarea"; descInput.classList.add("gantt-f-desc");
+  descInput.className = "gantt-input gantt-textarea gantt-f-desc";
   descInput.placeholder = "备注 / 内容（可选）";
-  descInput.rows = 3;
-  descInput.maxLength = 1200;
+  descInput.rows = 2; descInput.maxLength = 1200;
   if (editing && editEv.description) descInput.value = String(editEv.description);
 
-  const { catSel } = buildCategoryPicker(state, editEv);
+  // 分类：带色点的自定义下拉
+  const catOpts = [{ id: "none", label: "无分类", color: "slate" }]
+    .concat(allCategories().map((r) => ({ id: r.id, label: r.label, color: r.color })));
+  const curCat = editing
+    ? (catOpts.some((o) => o.id === categoryOf(editEv).id) ? categoryOf(editEv).id : "none")
+    : "none";
+  const catPicker = buildDotSelect(catOpts, curCat, null);
+  const catSel = catPicker.hidden;
+  catSel.className = "gantt-f-cat";
 
-  const startRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始日"), startDate]);
-  const timeRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "开始"), timeStart, h("label", "gantt-fl", "结束"), timeEnd]);
-  const endRow = h("div", "gantt-form-row", null, [h("label", "gantt-fl", "结束日"), endDate]);
+  // 字段排版
+  const field = (label, control) => {
+    const row = h("div", "gantt-sf-field");
+    row.append(h("label", "gantt-sf-label", label), control);
+    return row;
+  };
+  const startInline = h("div", "gantt-sf-inline");
+  startInline.append(startDate, timeStart);
+  const endInline = h("div", "gantt-sf-inline");
+  endInline.append(endDate, timeEnd);
+  const allDayRow = h("label", "gantt-sf-check");
+  allDayRow.append(allDay, h("span", "", "全天"));
+
   startDate.addEventListener("change", () => {
     if (!endDate.value || endDate.value < startDate.value) endDate.value = startDate.value;
   });
-  function syncAllDay() {
-    timeRow.style.display = allDay.checked ? "none" : "flex";
-  }
+  const syncAllDay = () => {
+    timeStart.style.display = allDay.checked ? "none" : "";
+    timeEnd.style.display = allDay.checked ? "none" : "";
+  };
   allDay.addEventListener("change", syncAllDay);
   syncAllDay();
 
-  // 重绘（点事件、切视图、宽度变化、宿主 invalidate）不该丢掉已经输入的内容
+  // 备注随内容增高，但有上限
+  const growDesc = () => {
+    descInput.style.height = "auto";
+    descInput.style.height = `${Math.min(descInput.scrollHeight, 150)}px`;
+  };
+  descInput.addEventListener("input", growDesc);
+
+  body.append(field("标题", title));
+  body.append(field("日历", calPicker.el));
+  body.append(allDayRow);
+  body.append(field("开始", startInline));
+  body.append(field("结束", endInline));
+  body.append(field("分类", catPicker.el));
+  body.append(field("地点", locInput));
+  body.append(field("备注", descInput));
+  drawer.append(body);
+
+  const fields = { form, title, calSel, allDay, startDate, timeStart, timeEnd, endDate, locInput, descInput, catSel };
+
+  // 重绘不丢已输入内容
   const draft = state.formDraft && state.formDraft.key === formKeyOf(editEv) ? state.formDraft : null;
   if (draft) {
     title.value = draft.title;
-    if (!editing && draft.cal) calSel.value = draft.cal;
+    if (!editing && draft.cal) { calSel.value = draft.cal; calPicker.refresh(); }
     allDay.checked = draft.allDay;
     if (draft.start) startDate.value = draft.start;
     if (draft.end) endDate.value = draft.end;
@@ -1127,37 +1258,50 @@ function renderForm(state, editEv, range) {
     if (draft.te) timeEnd.value = draft.te;
     locInput.value = draft.loc;
     descInput.value = draft.desc;
-    if (draft.cat) catSel.value = draft.cat;
+    if (draft.cat) { catSel.value = draft.cat; catPicker.refresh(); }
     syncAllDay();
   }
 
-  const fields = { form, title, calSel, allDay, startDate, timeStart, timeEnd, endDate, locInput, descInput, catSel };
-  const submitLabel = state.submitting
+  // 底部固定操作栏
+  const actions = h("div", "gantt-detail-actions gantt-sideform-actions");
+  const cancelBtn = btn("gantt-btn gantt-sf-cancel", "取消", () => closeSideForm(state));
+  const submitBtn = btn("gantt-btn gantt-submit", state.submitting
     ? (editing ? "保存中…" : "添加中…")
-    : (editing ? "保存修改" : "添加");
-  const submitBtn = btn("gantt-btn gantt-submit", submitLabel, () => submitEventForm(state, editEv, fields));
-  submitBtn.disabled = !!state.submitting;
-  form.append(
-    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "标题"), title]),
-    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "日历"), calSel]),
-    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "全天"), allDay]),
-    startRow,
-    timeRow,
-    endRow,
-    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "地点"), locInput]),
-    h("div", "gantt-form-row gantt-form-row--area", null, [h("label", "gantt-fl", "内容"), descInput]),
-    h("div", "gantt-form-row", null, [h("label", "gantt-fl", "分类"), catSel]),
-    h("div", "gantt-form-actions", null, [
-      btn("gantt-btn", "取消", () => {
-        state.showForm = false; state.editing = null; state.notice = null;
-        state.formDraft = null; state.skipDraft = true; state.draw();
-      }),
-      submitBtn,
-    ]),
-  );
+    : (editing ? "保存" : "添加"), () => submitEventForm(state, editEv, fields));
+  const syncSubmit = () => {
+    submitBtn.disabled = !!state.submitting || !title.value.trim();
+  };
+  title.addEventListener("input", syncSubmit);
+  syncSubmit();
+  actions.append(cancelBtn, submitBtn);
+  drawer.append(actions);
+
+  form.append(body, actions);
+  drawer.append(form);
+  // 用 form 包住内容区与操作区，抽屉本身只做容器
+  drawer.replaceChildren(head, form);
 
   form.addEventListener("submit", (e) => { e.preventDefault(); submitEventForm(state, editEv, fields); });
-  return form;
+  form.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      e.preventDefault();
+      closeSideForm(state);
+    } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      submitEventForm(state, editEv, fields);
+    }
+  });
+
+  setTimeout(() => {
+    if (form.isConnected && !form.contains(document.activeElement)) {
+      title.focus();
+      try { title.setSelectionRange(title.value.length, title.value.length); } catch {}
+    }
+    growDesc();
+  }, 0);
+
+  return drawer;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1571,6 +1715,15 @@ function pinScrollLeft(state) {
   state.scrollAnchor = { type: "left", dateMs: state.curRangeStartMs + (sc.scrollLeft / state.curPxPerDay) * DAY_MS };
 }
 
+// 侧栏表单里是否有用户输入（直接读 DOM，比 state 草稿更准）。
+function sideFormHasInput() {
+  const form = typeof document !== "undefined" ? document.querySelector(".gantt-sideform-form") : null;
+  if (!form) return false;
+  const t = form.querySelector(".gantt-f-title");
+  const d = form.querySelector(".gantt-f-desc");
+  return !!((t && t.value.trim()) || (d && d.value.trim()));
+}
+
 function buildActions(state, { ensureWindowCovers, query }) {
   return {
     refresh: () => ensureWindowCovers(true),
@@ -1628,7 +1781,14 @@ function buildActions(state, { ensureWindowCovers, query }) {
       state.draw();
     },
     select: (ev) => {
+      if (state.showForm && sideFormHasInput() && typeof window !== "undefined" && window.confirm) {
+        if (!window.confirm("新建表单还有未保存的内容，确定放弃并查看这条日程吗？")) return;
+      }
       pinScrollLeft(state);
+      state.showForm = false;
+      state.editing = null;
+      state.formDraft = null;
+      state.skipDraft = true;
       state.selected = ev; state.draw();
     },
     edit: (ev) => {
@@ -1745,14 +1905,19 @@ function mount(host, context) {
     const ganttRoot = renderGantt(state, expanded);
     root.append(ganttRoot);
     // 详情挂在 .gantt-root 上（不是 panel），这样 absolute 定位相对时间轴区域，高度跟随内容区
-    ganttRoot.classList.toggle("has-detail", !!state.selected);
-    if (state.selected) ganttRoot.append(renderPopover(state.selected, state, () => {
-      // 窄屏详情是整页视图，此时 .gantt-main 隐藏、scrollLeft 读出来是 0，
-      // 重新 pin 会把打开前的锚点冲掉，所以只在分栏态重算。
-      if (!state.narrow) pinScrollLeft(state);
-      state.selected = null;
-      state.draw();
-    }));
+    // 右侧栏同一时间只放一个：新建/编辑表单 或 事件详情
+    ganttRoot.classList.toggle("has-detail", !!state.selected || !!state.showForm);
+    if (state.showForm) {
+      ganttRoot.append(renderSideForm(state, state.editing));
+    } else if (state.selected) {
+      ganttRoot.append(renderPopover(state.selected, state, () => {
+        // 窄屏详情是整页视图，此时 .gantt-main 隐藏、scrollLeft 读出来是 0，
+        // 重新 pin 会把打开前的锚点冲掉，所以只在分栏态重算。
+        if (!state.narrow) pinScrollLeft(state);
+        state.selected = null;
+        state.draw();
+      }));
+    }
     if (state.showCatMgr) {
       const mgr = renderCatManager(state);
       root.append(mgr);
