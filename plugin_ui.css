@@ -935,6 +935,12 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* 清掉旧内联表单的卡片样式（padding/border/bg/gap），侧栏里只当布局容器 */
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  gap: 0;
 }
 .gantt-sideform .gantt-sideform-body {
   flex: 1 1 auto;
@@ -943,8 +949,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  /* 与事件详情的内容区保持同一套：14px 上边距 + 分隔线 + 16px 内边距 */
-  margin-top: 14px;
+  /* 与事件详情对齐：头部下 10px + 分隔线 + 16px 内边距（详情标题也用 10px） */
+  margin-top: 10px;
   padding: 16px;
   border-top: 1px solid var(--ak-rule-subtle);
 }
